@@ -30,6 +30,12 @@ flutter run
 - macOS (Xcode) : `flutter build macos`.
 - iOS (Xcode et équipe de signature) : `flutter build ios`.
 
+### Télécharger la version macOS
+
+Dans [Actions → Build macOS](https://github.com/wakuro/Nyafin/actions/workflows/build-macos.yml), ouvrir la dernière exécution réussie et télécharger `Nyafin-…-macOS-universal.dmg` dans **Artifacts** avec un compte GitHub connecté. Ouvrir le disque puis glisser Nyafin dans **Applications**. Cette version de test pour Mac Apple Silicon et Intel porte une signature ad hoc, sans notarisation Apple. Si macOS bloque le premier lancement, utiliser **Réglages Système → Confidentialité et sécurité → Ouvrir quand même**.
+
+La compilation démarre sur `main` quand les sources, ressources, tests, dépendances ou réglages macOS changent. **Run workflow** permet aussi de la relancer manuellement. Le trousseau macOS est utilisé en mode classique, sans groupe de partage nécessitant une équipe de signature Apple.
+
 ## Test d’intégration
 
 `test/server_test.dart` est optionnel. Il utilise un compte et une médiathèque de test dédiés : il modifie les favoris, le statut vu et la position. La bibliothèque contient un film « Lune » de plus de cinq minutes avec un sous-titre externe contenant « Bonjour », et une série de deux épisodes. Le test ouvre les flux direct et HLS avec libmpv, lit à partir de 30 secondes et contrôle la position enregistrée par Jellyfin.

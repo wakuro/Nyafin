@@ -1,0 +1,82 @@
+name: Build macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/build-macos.yml
+      - app/macos/**
+      - app/assets/**
+      - app/lib/**
+      - app/test/**
+      - app/pubspec.*
+      - app/analysis_options.yaml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: Nyafin.app et DMG universel
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      FLUTTER_MACOS_ARM64_ONLY: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2.23.0
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+      - name: Préparer Flutter et Xcode
+        run: |
+          xcodebuild -version
+          flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub
+      - name: Compiler Nyafin pour macOS
+        run: flutter build macos --release --no-pub
+      - name: Vérifier Nyafin.app, le lecteur mpv et la signature ad hoc
+        run: |
+          bundle=build/macos/Build/Products/Release/Nyafin.app
+          plist="$bundle/Contents/Info.plist"
+          version=$(awk -F'[ +]' '/^version:/ {print $2}' pubspec.yaml)
+          test -n "$version"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = fr.nyafin.nyafin
+          test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
+          for binary in "$bundle/Contents/MacOS/Nyafin" \
+                        "$bundle/Contents/Frameworks/App.framework/App" \
+                        "$bundle/Contents/Frameworks/Mpv.framework/Mpv"; do
+            lipo -archs "$binary"
+            lipo "$binary" -verify_arch arm64 x86_64
+          done
+          codesign --verify --deep --strict --verbose=2 "$bundle"
+          echo "DMG=Nyafin-$version-macOS-universal.dmg" >> "$GITHUB_ENV"
+      - name: Créer et contrôler le disque d’installation
+        run: |
+          folder="$RUNNER_TEMP/installation"
+          mkdir "$folder"
+          ditto build/macos/Build/Products/Release/Nyafin.app "$folder/Nyafin.app"
+          ln -s /Applications "$folder/Applications"
+          hdiutil create -volname Nyafin -srcfolder "$folder" -format UDZO -fs HFS+ "$RUNNER_TEMP/$DMG"
+          hdiutil verify "$RUNNER_TEMP/$DMG"
+          shasum -a 256 "$RUNNER_TEMP/$DMG" >> "$GITHUB_STEP_SUMMARY"
+      - name: Déposer le DMG
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/${{ env.DMG }}
+          archive: false
+          if-no-files-found: error
