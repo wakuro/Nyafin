@@ -31,15 +31,11 @@ class AppPalette extends ThemeExtension<AppPalette> {
     required this.hairline,
     required this.clayLight,
     required this.clayShadow,
-    required this.swarmExcellent,
-    required this.swarmGood,
-    required this.swarmFair,
-    required this.swarmPoor,
     required this.danger,
   });
 
-  /// La graine de Prune, le thème par défaut.
-  static const Color kSeed = Color(0xFF643E5B);
+  /// La graine d’Iris, le thème par défaut.
+  static const Color kSeed = Color(0xFF57448C);
 
   /// Construit toute l'échelle à partir de la teinte de [seed].
   ///
@@ -81,10 +77,6 @@ class AppPalette extends ThemeExtension<AppPalette> {
         hairline: tone(0.30, s * 0.70),
         clayLight: tone(0.42, s * 0.75),
         clayShadow: tone(0.025, s * 1.10),
-        swarmExcellent: const Color(0xFF7BE3A8),
-        swarmGood: const Color(0xFFBFE07A),
-        swarmFair: const Color(0xFFF0B461),
-        swarmPoor: const Color(0xFFE8737F),
         danger: const Color(0xFFE8737F),
       );
     }
@@ -115,10 +107,6 @@ class AppPalette extends ThemeExtension<AppPalette> {
       hairline: surface(0.695),
       clayLight: surface(0.895),
       clayShadow: surface(0.518),
-      swarmExcellent: const Color(0xFF2E7D57),
-      swarmGood: const Color(0xFF6C9B2F),
-      swarmFair: const Color(0xFFC57A1B),
-      swarmPoor: const Color(0xFFC0392F),
       // Lisible aussi au survol, quand le bouton se teinte de rouge.
       danger: const Color(0xFF861F18),
     );
@@ -175,10 +163,6 @@ class AppPalette extends ThemeExtension<AppPalette> {
   /// Son ombre (bas-droite).
   final Color clayShadow;
 
-  final Color swarmExcellent;
-  final Color swarmGood;
-  final Color swarmFair;
-  final Color swarmPoor;
   final Color danger;
 
   bool get isDark => brightness == Brightness.dark;
@@ -205,33 +189,6 @@ class AppPalette extends ThemeExtension<AppPalette> {
     ],
     stops: const [0, .56, 1],
   );
-
-  Color swarm(String health) => switch (health) {
-    'excellent' => swarmExcellent,
-    'good' => swarmGood,
-    'fair' => swarmFair,
-    _ => swarmPoor,
-  };
-
-  /// Ramène une couleur d'œuvre (`color_hex` d'AniList) dans la teinte de
-  /// l'application : on garde sa personnalité, on lui impose notre
-  /// luminosité, sinon un anime orange fait exploser la page.
-  Color harmonize(Color other, {double strength = 0.55}) {
-    final a = HSLColor.fromColor(other);
-    final b = HSLColor.fromColor(seed);
-    return HSLColor.fromAHSL(
-      1,
-      _lerpHue(a.hue, b.hue, 1 - strength),
-      (a.saturation * 0.5 + b.saturation * 0.5).clamp(0.15, 0.65),
-      isDark ? 0.42 : 0.55,
-    ).toColor();
-  }
-
-  static double _lerpHue(double from, double to, double t) {
-    var delta = (to - from) % 360;
-    if (delta > 180) delta -= 360;
-    return (from + delta * t) % 360;
-  }
 
   @override
   AppPalette copyWith({Brightness? brightness, Color? seed}) =>
