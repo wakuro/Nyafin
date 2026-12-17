@@ -2,6 +2,15 @@ name: Build macOS
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Mac de compilation (le DMG reste universel)
+        type: choice
+        default: macos-26-intel
+        options:
+          - macos-26-intel
+          - macos-26
+          - macos-15-intel
   push:
     branches: [main]
     paths:
@@ -23,7 +32,7 @@ concurrency:
 jobs:
   macos:
     name: Nyafin.app et DMG universel
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 45
     defaults:
       run:
