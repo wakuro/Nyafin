@@ -6,7 +6,7 @@ on:
       runner:
         description: Mac de compilation (le DMG reste universel)
         type: choice
-        default: macos-26-intel
+        default: macos-15-intel
         options:
           - macos-26-intel
           - macos-26
@@ -32,7 +32,7 @@ concurrency:
 jobs:
   macos:
     name: Nyafin.app et DMG universel
-    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 45
     defaults:
       run:
@@ -41,6 +41,8 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       FLUTTER_MACOS_ARM64_ONLY: 'false'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      COCOAPODS_DISABLE_STATS: 'true'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -50,14 +52,27 @@ jobs:
           flutter-version: '3.47.4'
           channel: stable
           cache: true
-      - name: Préparer Flutter et Xcode
+      - name: Vérifier Xcode
+        timeout-minutes: 2
+        run: xcodebuild -version
+      - name: Initialiser Flutter pour macOS
+        timeout-minutes: 6
+        run: flutter precache --macos
+      - name: Installer les dépendances verrouillées
+        timeout-minutes: 6
         run: |
-          xcodebuild -version
-          flutter pub get --enforce-lockfile
+          flutter pub get --enforce-lockfile 2>&1 | tee "$RUNNER_TEMP/pub.log" || {
+            echo "::error::$(tail -n 12 "$RUNNER_TEMP/pub.log" | tr '\n' ' ')"
+            exit 1
+          }
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
       - name: Compiler Nyafin pour macOS
-        run: flutter build macos --release --no-pub
+        run: |
+          flutter build macos --release --no-pub 2>&1 | tee "$RUNNER_TEMP/build.log" || {
+            echo "::error::$(tail -n 30 "$RUNNER_TEMP/build.log" | tr '\n' ' ')"
+            exit 1
+          }
       - name: Vérifier Nyafin.app, le lecteur mpv et la signature ad hoc
         run: |
           bundle=build/macos/Build/Products/Release/Nyafin.app
