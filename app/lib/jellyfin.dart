@@ -51,7 +51,7 @@ class Jellyfin {
 
   Map<String, String> get headers => {
     'Authorization':
-        'MediaBrowser Client="Nyaniflix", Device="${Platform.operatingSystem}", DeviceId="$device", Version="1.0.0"${_token.isEmpty ? '' : ', Token="$_token"'}',
+        'MediaBrowser Client="Nyafin", Device="${Platform.operatingSystem}", DeviceId="$device", Version="1.0.0"${_token.isEmpty ? '' : ', Token="$_token"'}',
   };
   String get session => jsonEncode({
     'base': '$base',
@@ -125,7 +125,9 @@ class Jellyfin {
     }
   }
 
+  bool isClosed = false;
   void close() {
+    isClosed = true;
     onExpired = null;
     _dio.close(force: true);
   }

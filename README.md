@@ -1,16 +1,18 @@
-<img src="app/assets/mark.png" width="84" alt="">
+<img src="app/assets/branding/nyanim-mark.png" width="84" alt="">
 
-# Nyaniflix
+# Nyafin
 
-Client natif Jellyfin en français pour les films, séries et animés. L’application Flutter communique directement avec le serveur de votre choix. Elle utilise mpv pour la lecture vidéo.
+Client natif Jellyfin en français pour les films, séries et animés. Nyafin reprend l’interface mobile et bureau de Nyanim, son icône, ses thèmes et son lecteur mpv. L’application communique directement avec votre serveur Jellyfin, sans extension à installer.
 
 ## Première connexion
 
 1. Saisissez l’adresse de base du serveur, par exemple `https://media.exemple.fr/jellyfin` ou `http://192.168.1.10:8096` sur votre réseau local. Retirez la partie `/web/index.html` éventuelle. Utilisez HTTPS pour une connexion distante.
-2. Connectez-vous avec votre compte Jellyfin. Nyaniflix garde le jeton de session dans le stockage sécurisé de l’appareil. Le mot de passe n’est pas enregistré.
-3. Choisissez une bibliothèque de l’accueil ou passez par **Explorer**. Les animés suivent le classement du serveur : films, séries ou bibliothèques mixtes. **Recherche** inclut les épisodes.
+2. Connectez-vous avec votre compte Jellyfin. Nyafin garde le jeton de session dans le stockage sécurisé de l’appareil. Le mot de passe n’est pas enregistré.
+3. Choisissez une bibliothèque de l’accueil ou passez par **Explorer**. Les animés suivent le classement du serveur : films, séries ou bibliothèques mixtes. La recherche par titre s’ouvre aussi avec Ctrl+K ou ⌘K.
 4. Ouvrez une fiche pour lire la vidéo, changer de saison, ajouter un favori ou marquer le contenu vu. Pendant la lecture, touchez l’image puis le bouton de réglage pour choisir l’audio, les sous-titres ou demander un transcodage HLS (jusqu’à 8 Mbit/s). Le serveur doit autoriser le transcodage pour ce compte.
-5. **Réglages** permet de choisir le thème et la palette, de fermer la session ou de changer de serveur.
+5. Retrouvez vos favoris, statistiques et votre historique dans **Profil**. Pour actualiser les bibliothèques ou changer de serveur, ouvrez **Paramètres → Serveur Jellyfin**.
+
+Jellyfin conserve les favoris, la progression et le statut vu/non vu. Les listes personnelles (« À voir », « En pause », « Abandonné »), les goûts et les préférences de lecture restent sur cet appareil, par serveur et par compte. L’apparence et les animations sont communes aux profils de l’appareil.
 
 ## Compilation
 

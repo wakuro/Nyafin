@@ -2,9 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nyaniflix/jellyfin.dart';
+import 'package:nyafin/jellyfin.dart';
 
 void main() {
+  test('Le client se présente au serveur sous le nom Nyafin', () {
+    final api = Jellyfin(serverUri('https://example.org'), 'device');
+    expect(api.headers['Authorization'], contains('Client="Nyafin"'));
+    api.close();
+  });
   test('Préserve le préfixe et refuse les identifiants dans l’adresse', () {
     expect(serverUri(' https://host/jf/ ').path, '/jf/');
     expect(
@@ -28,7 +33,7 @@ void main() {
       final path = request.uri.path;
       routes.add(path);
       final auth = request.headers.value('Authorization')!;
-      expect(auth, contains('Client="Nyaniflix"'));
+      expect(auth, contains('Client="Nyafin"'));
       final res = request.response..headers.contentType = ContentType.json;
       if (path.endsWith('Public')) {
         res.write('{"ServerName":"Salon","Id":"abc"}');

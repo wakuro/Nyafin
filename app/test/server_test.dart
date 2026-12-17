@@ -2,8 +2,12 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:nyaniflix/jellyfin.dart';
-import 'package:nyaniflix/playback.dart';
+import 'package:nyafin/jellyfin.dart';
+import 'package:nyafin/playback.dart';
+import 'package:nyafin/data/jellyfin_catalog.dart';
+import 'package:nyafin/domain/entities/anime.dart';
+import 'package:nyafin/features/player/playback_next.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   final env = Platform.environment;
@@ -12,7 +16,7 @@ void main() {
     () async {
       final api = Jellyfin(
         serverUri(env['JF_TEST_URL']!),
-        'nyaniflix-integration',
+        'nyafin-integration',
       );
       await api.login(env['JF_TEST_USER']!, env['JF_TEST_PASSWORD']!);
       addTearDown(() async {
@@ -28,6 +32,15 @@ void main() {
         'sortOrder': 'Descending',
       });
       final show = series['Items'].first['Id'];
+      SharedPreferences.setMockInitialValues({});
+      final catalog = JellyfinCatalog(api, api.userId, () {});
+      expect((await catalog.shelf()).cards, contains(show));
+      final seriesDetail = await catalog.detail(show);
+      expect(seriesDetail.episodes, hasLength(2));
+      expect(
+        immediateEpisode(seriesDetail, seriesDetail.episodes.first),
+        seriesDetail.episodes.last,
+      );
       final episodes = (await api.get('Shows/$show/Episodes', {
         'isMissing': false,
       }))['Items'];
@@ -46,11 +59,40 @@ void main() {
         'searchTerm': 'Lune',
       });
       final id = films['Items'].first['Id'];
+      final selection = await catalog.setTaste(
+        lovedIds: [id],
+        dislikedIds: [show],
+      );
+      expect(selection.valueOrNull?.loved.single.id, id);
+      expect(selection.valueOrNull?.disliked.single.id, show);
+      final version = (await api.get('Items/$id'))['MediaSources'].first['Id'];
+      expect((await catalog.detail(id)).episodes.single.id, id);
       await api.post('UserFavoriteItems/$id');
+      expect((await catalog.shelf()).states[id]?.isFavorite, true);
       expect((await api.get('Items/$id'))['UserData']['IsFavorite'], true);
       await api.delete('UserFavoriteItems/$id');
-      await api.post('UserPlayedItems/$id');
-      await api.delete('UserPlayedItems/$id');
+      expect((await catalog.search('Lune')).valueOrNull!.single.isMovie, true);
+      await catalog.mark([episodes.first['Id']], true);
+      expect((await catalog.detail(show)).episodes.first.isCompleted, true);
+      expect(
+        (await catalog.resume(next: true)).first.episodeId,
+        episodes.last['Id'],
+      );
+      await catalog.mark([episodes.first['Id']], false);
+      await catalog.mark([id], false);
+      await api.post('UserFavoriteItems/$id');
+      await catalog.shelf();
+      await catalog.editAnimeState(
+        id,
+        (s) => s!.copyWith(status: WatchStatus.completed),
+      );
+      expect((await api.get('Items/$id'))['UserData']['Played'], true);
+      await catalog.mark([id], false);
+      expect(
+        (await catalog.shelf()).states[id]?.status,
+        WatchStatus.planToWatch,
+      );
+      await api.delete('UserFavoriteItems/$id');
       MediaKit.ensureInitialized();
       final player = Player(
         configuration: const PlayerConfiguration(muted: true),
@@ -63,6 +105,7 @@ void main() {
           id,
           300000000,
           transcode: transcode,
+          sourceId: version,
         );
         expect(play.method, transcode ? 'Transcode' : 'DirectPlay');
         expect(play.tracks('Audio'), isNotEmpty);
@@ -90,6 +133,7 @@ void main() {
         await player.stop();
         await play.report('Stopped', pos, true);
         final item = await api.get('Items/$id');
+        expect((await catalog.resume()).map((e) => e.episodeId), contains(id));
         expect(
           item['UserData']['PlaybackPositionTicks'],
           greaterThanOrEqualTo(300000000),

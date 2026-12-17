@@ -6,7 +6,7 @@ import 'clay_tokens.dart';
 export 'app_palette.dart';
 export 'clay_tokens.dart';
 
-/// Thème de Nyaniflix.
+/// Thème de Nyafin.
 ///
 /// La feuille de style ne fait que **traduire** [AppPalette] vers Material :
 /// aucune couleur n'y est inventée. Les composants visuels réels (relief,

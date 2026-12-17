@@ -1,0 +1,421 @@
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/result.dart';
+import '../domain/entities/anime.dart';
+import '../domain/entities/continue_watching.dart';
+import '../domain/entities/episode.dart';
+
+import '../domain/entities/user_anime_state.dart';
+import '../domain/repositories/catalog_repository.dart';
+import '../domain/repositories/sync_repository.dart';
+import '../jellyfin.dart';
+import '../media.dart';
+import '../playback.dart';
+
+typedef Shelf = ({
+  Map<String, AnimeCard> cards,
+  Map<String, UserAnimeState> states,
+  List<HomeSection> sections,
+  Map<String, Viewing> viewing,
+});
+
+class Viewing {
+  Viewing(this.seen, this.percent);
+  final int seen;
+  final double? percent;
+  double? fraction(AnimeCard card) =>
+      percent == null || percent == 0 ? null : (percent! / 100).clamp(0, 1);
+  String? label(AnimeCard card) => card.isMovie || seen == 0
+      ? null
+      : '$seen / ${card.episodeCount ?? '?'} épisodes';
+}
+
+Future<Result<T, AppFailure>> _result<T>(Future<T> Function() task) async {
+  try {
+    return Ok(await task());
+  } catch (e) {
+    return Err(AppFailure.network(problem(e)));
+  }
+}
+
+class JellyfinCatalog {
+  JellyfinCatalog(this.api, this.profileKey, this.refresh);
+  final Jellyfin api;
+  final String profileKey;
+  final void Function() refresh;
+  static const fields =
+      'Overview,Genres,OriginalTitle,RecursiveItemCount,DateCreated';
+  final _states = <String, UserAnimeState>{};
+  final _versions = <String, List<String>>{};
+  List<String> versions(String id) => _versions[id] ?? const [];
+
+  String? _image(Json item, String kind, {String? id, String? tag}) {
+    tag ??= kind == 'Backdrop'
+        ? (item['BackdropImageTags'] as List?)?.firstOrNull
+        : item['ImageTags']?[kind];
+    if (tag == null) return null;
+    final path = 'Items/${id ?? item['Id']}/Images/$kind';
+    return api.base
+        .resolve(path)
+        .replace(
+          queryParameters: {
+            'tag': tag,
+            'maxWidth': kind == 'Backdrop' ? '3840' : '1000',
+          },
+        )
+        .toString();
+  }
+
+  AnimeCard card(Json item) {
+    final movie = item['Type'] == 'Movie';
+    return AnimeCard(
+      id: item['Id'],
+      canonicalTitle: title(item),
+      titleNative: item['OriginalTitle'],
+      kind: movie ? 'movie' : 'tv',
+      status: movie || item['Status'] == 'Ended' ? 'finished' : 'releasing',
+      coverImageUrl: _image(item, 'Primary'),
+      bannerImageUrl: _image(item, 'Backdrop') ?? _image(item, 'Thumb'),
+      logoImageUrl: _image(item, 'Logo'),
+      seasonYear: item['ProductionYear'],
+      averageScore: (item['CommunityRating'] as num?)?.toDouble(),
+      synopsis: item['Overview'],
+      genres: List<String>.from(item['Genres'] ?? []),
+      episodeCount: movie ? null : item['RecursiveItemCount'],
+      durationMinutes: fromTicks(item['RunTimeTicks']).inMinutes,
+    );
+  }
+
+  Future<List<Json>> _pages(String path, Json query) async {
+    final list = <Json>[];
+    while (true) {
+      final response = await api.get(path, {
+        ...query,
+        'startIndex': list.length,
+        'limit': 300,
+      });
+      final page = items(response);
+      if (page.isEmpty) break;
+      list.addAll(page);
+      if (list.length >= (response['TotalRecordCount'] ?? list.length)) break;
+    }
+    return list;
+  }
+
+  Future<Shelf> shelf() async {
+    final views = items(await api.get('UserViews')).where(
+      (v) => [
+        null,
+        '',
+        'mixed',
+        'movies',
+        'tvshows',
+      ].contains(v['CollectionType']?.toLowerCase()),
+    );
+    final prefs = await SharedPreferences.getInstance();
+    final cards = <String, AnimeCard>{};
+    final states = <String, UserAnimeState>{};
+    final viewing = <String, Viewing>{};
+    final sections = <HomeSection>[];
+    for (final view in views) {
+      final videos = await _pages('Items', {
+        'parentId': view['Id'],
+        'recursive': true,
+        'includeItemTypes': 'Movie,Series',
+        'fields': fields,
+        'sortBy': 'DateCreated',
+        'sortOrder': 'Descending',
+      });
+      final group = <AnimeCard>[];
+      for (final v in videos) {
+        if (!['Movie', 'Series'].contains(v['Type'])) continue;
+        final c = card(v);
+        cards[c.id] = c;
+        group.add(c);
+        final user = v['UserData'] ?? <String, dynamic>{};
+        final percent = (user['PlayedPercentage'] as num?)?.toDouble();
+        final total = c.episodeCount ?? 0;
+        final seen = watched(v)
+            ? total
+            : (total - (user['UnplayedItemCount'] as int? ?? total)).clamp(
+                0,
+                total,
+              );
+        viewing[c.id] = Viewing(seen, percent);
+        final favorite = user['IsFavorite'] == true;
+        final saved = prefs.getString('status.$profileKey.${c.id}');
+        final started = position(v) > 0 || seen > 0 || (percent ?? 0) > 0;
+        if (!favorite && !watched(v) && !started && saved == null) continue;
+        final status = watched(v)
+            ? WatchStatus.completed
+            : saved != null && saved != 'listed'
+            ? watchStatusFromWire(saved)
+            : started
+            ? WatchStatus.watching
+            : WatchStatus.planToWatch;
+        states[c.id] = UserAnimeState(
+          animeId: c.id,
+          status: status,
+          isFavorite: favorite,
+          totalWatchTimeSeconds: c.isMovie && watched(v)
+              ? fromTicks(v['RunTimeTicks']).inSeconds
+              : fromTicks(position(v)).inSeconds +
+                    seen * fromTicks(v['RunTimeTicks']).inSeconds,
+          episodesWatched: seen,
+          updatedAt:
+              DateTime.tryParse(
+                user['LastPlayedDate'] ?? v['DateCreated'] ?? '',
+              ) ??
+              DateTime(1970),
+        );
+      }
+      if (group.isNotEmpty) {
+        sections.add(
+          HomeSection(key: view['Id'], title: view['Name'], items: group),
+        );
+      }
+    }
+    final top = cards.values.where((c) => c.averageScore != null).toList()
+      ..sort((a, b) => b.averageScore!.compareTo(a.averageScore!));
+    if (top.isNotEmpty) {
+      sections.insert(
+        0,
+        HomeSection(
+          key: 'top_month',
+          title: 'Les mieux notés',
+          items: top.take(50).toList(),
+        ),
+      );
+    }
+    _states
+      ..clear()
+      ..addAll(states);
+    return (cards: cards, states: states, sections: sections, viewing: viewing);
+  }
+
+  Future<Anime> detail(String id) async {
+    final item = await api.get('Items/$id') as Json;
+    final c = card(item);
+    final rows = c.isMovie
+        ? [item]
+        : await _pages('Shows/$id/Episodes', {
+            'isMissing': false,
+            'fields': 'Overview,MediaSources',
+          });
+    final episodes = <Episode>[];
+    final seasons = <int, List<Json>>{};
+    for (final row in rows) {
+      final season = row['ParentIndexNumber'] as int? ?? 1;
+      final group = seasons.putIfAbsent(season, () => [])..add(row);
+      final sources = (row['MediaSources'] as List? ?? []).whereType<Json>();
+      final primary = _image(row, 'Primary');
+      episodes.add(
+        Episode(
+          id: row['Id'],
+          seasonNumber: season,
+          episodeNumber: row['IndexNumber'] ?? group.length,
+          title: row['Name'],
+          thumbnailUrl: primary,
+          stillImageUrl: primary,
+          overview: row['Overview'],
+          communityRating: (row['CommunityRating'] as num?)?.toDouble(),
+          airDate: DateTime.tryParse(row['PremiereDate'] ?? ''),
+          durationSeconds: fromTicks(row['RunTimeTicks']).inSeconds,
+          sourceCount: sources.isEmpty ? 1 : sources.length,
+          isCompleted: watched(row),
+          progressSeconds: fromTicks(position(row)).inSeconds,
+        ),
+      );
+    }
+    _versions[id] = [
+      for (final s in (item['MediaStreams'] as List? ?? []))
+        if (s['Type'] == 'Audio') s['DisplayTitle'] ?? s['Language'] ?? 'Audio',
+    ];
+    return Anime(
+      id: id,
+      canonicalTitle: c.canonicalTitle,
+      titleNative: c.titleNative,
+      kind: c.kind,
+      status: c.status,
+      episodes: episodes,
+      coverImageUrl: c.coverImageUrl,
+      bannerImageUrl: c.bannerImageUrl,
+      logoImageUrl: c.logoImageUrl,
+      synopsis: c.synopsis,
+      genres: c.genres,
+      seasonYear: c.seasonYear,
+      averageScore: c.averageScore,
+      numberOfEpisodes: episodes.length,
+      numberOfSeasons: seasons.length,
+      seasons: [
+        if (!c.isMovie)
+          for (final e in seasons.entries)
+            AnimeSeasonInfo(
+              seasonNumber: e.key,
+              title: e.value.first['SeasonName'],
+              episodeCount: e.value.length,
+            ),
+      ],
+      episodeRunTime: [if ((c.durationMinutes ?? 0) > 0) c.durationMinutes!],
+      originCountry: List<String>.from(item['ProductionLocations'] ?? []),
+      studios: [for (final s in item['Studios'] ?? []) s['Name']],
+      createdBy: [
+        for (final p in item['People'] ?? [])
+          if (p['Type'] == 'Director') p['Name'],
+      ],
+      tagline: (item['Taglines'] as List?)?.firstOrNull,
+    );
+  }
+
+  ContinueWatchingItem reading(Json v) => ContinueWatchingItem(
+    animeId: v['SeriesId'] ?? v['Id'],
+    episodeId: v['Id'],
+    animeTitle: title(v),
+    episodeTitle: v['Name'],
+    seasonNumber: v['ParentIndexNumber'] ?? 1,
+    episodeNumber: v['IndexNumber'] ?? 1,
+    progressSeconds: fromTicks(position(v)).inSeconds,
+    durationSeconds: fromTicks(v['RunTimeTicks']).inSeconds,
+    updatedAt:
+        DateTime.tryParse(v['UserData']?['LastPlayedDate'] ?? '') ??
+        DateTime(1970),
+    thumbnailUrl: _image(v, 'Primary'),
+    coverImageUrl: _image(
+      v,
+      'Primary',
+      id: v['SeriesId'],
+      tag: v['SeriesPrimaryImageTag'],
+    ),
+    bannerImageUrl: _image(
+      v,
+      'Backdrop',
+      id: v['ParentBackdropItemId'],
+      tag: (v['ParentBackdropImageTags'] as List?)?.firstOrNull,
+    ),
+  );
+  Future<List<ContinueWatchingItem>> resume({bool next = false}) async => items(
+    await api.get(next ? 'Shows/NextUp' : 'UserItems/Resume', {
+      'limit': 60,
+      if (next)
+        'disableFirstEpisode': true
+      else
+        'includeItemTypes': 'Movie,Episode',
+    }),
+  ).map(reading).toList();
+  Future<List<ContinueWatchingItem>> history(bool full) async => items(
+    await api.get('Items', {
+      'recursive': true,
+      'includeItemTypes': 'Movie,Episode',
+      'isPlayed': true,
+      'sortBy': 'DatePlayed',
+      'sortOrder': 'Descending',
+      'limit': full ? 200 : 20,
+    }),
+  ).map(reading).toList();
+  Future<List<AnimeCard>> related(String id) async =>
+      items(await api.get('Items/$id/Similar', {'limit': 18, 'fields': fields}))
+          .where((v) => ['Movie', 'Series'].contains(v['Type']))
+          .map(card)
+          .toList();
+  Future<Result<List<AnimeCard>, AppFailure>> search(String term) => _result(
+    () async => items(
+      await api.get('Items', {
+        'recursive': true,
+        'includeItemTypes': 'Movie,Series',
+        'searchTerm': term,
+        'limit': 60,
+        'fields': fields,
+      }),
+    ).map(card).toList(),
+  );
+  Future<Result<TasteSelection, AppFailure>> getTaste() => _result(() async {
+    final prefs = await SharedPreferences.getInstance();
+    final ids = prefs.getStringList('hero.taste.$profileKey') ?? [];
+    if (ids.isEmpty) return const TasteSelection();
+    final cards = items(
+      await api.get('Items', {
+        'ids': ids.map((s) => s.substring(1)).join(','),
+        'fields': fields,
+      }),
+    ).map(card);
+    return TasteSelection(
+      loved: cards.where((c) => ids.contains('+${c.id}')).toList(),
+      disliked: cards.where((c) => ids.contains('-${c.id}')).toList(),
+    );
+  });
+  Future<Result<TasteSelection, AppFailure>> setTaste({
+    required List<String> lovedIds,
+    required List<String> dislikedIds,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('hero.taste.$profileKey', [
+      for (final id in lovedIds) '+$id',
+      for (final id in dislikedIds) '-$id',
+    ]);
+    return getTaste();
+  }
+
+  Future<void> mark(Iterable<String> ids, bool played) async {
+    try {
+      for (final id in ids) {
+        final path = 'UserPlayedItems/$id';
+        if (played) {
+          await api.post(path);
+        } else {
+          await api.delete(path);
+        }
+      }
+    } finally {
+      refresh();
+    }
+  }
+
+  Future<Result<LibraryChange, AppFailure>> editAnimeState(
+    String id,
+    UserAnimeState? Function(UserAnimeState?) update, {
+    bool undoableAddition = false,
+  }) => _result(() async {
+    final previous = _states[id];
+    final value = update(previous);
+    if (value == null) return LibraryChange(previous!);
+    final key = 'status.$profileKey.$id';
+    final prefs = await SharedPreferences.getInstance();
+    if (value.isFavorite != (previous?.isFavorite ?? false)) {
+      final path = 'UserFavoriteItems/$id';
+      if (value.isFavorite) {
+        await api.post(path);
+      } else {
+        await api.delete(path);
+      }
+    } else if (value.status == WatchStatus.completed) {
+      if (previous?.status == value.status) return LibraryChange(previous!);
+      await api.post('UserPlayedItems/$id');
+      await prefs.remove(key);
+    } else {
+      if (previous?.status == WatchStatus.completed) {
+        await api.delete('UserPlayedItems/$id');
+      }
+      // L'ajout simple suit la progression, un choix explicite la remplace.
+      await prefs.setString(
+        key,
+        undoableAddition ? 'listed' : watchStatusToWire(value.status),
+      );
+    }
+    _states[id] = value;
+    refresh();
+    return LibraryChange(
+      value,
+      undo: !undoableAddition
+          ? null
+          : () => _result(() async {
+              if (!api.isClosed &&
+                  _states[id]?.status == WatchStatus.planToWatch &&
+                  prefs.getString(key) == 'listed') {
+                await prefs.remove(key);
+                refresh();
+              }
+              return Unit.value;
+            }),
+    );
+  });
+}

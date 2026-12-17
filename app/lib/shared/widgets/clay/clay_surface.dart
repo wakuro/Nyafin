@@ -6,7 +6,7 @@ import '../../../core/theme/app_theme.dart';
 
 /// Comment la matière est éclairée.
 ///
-/// La lumière de Nyaniflix vient toujours du **haut-gauche**. Toute la crédibilité
+/// La lumière de Nyafin vient toujours du **haut-gauche**. Toute la crédibilité
 /// du claymorphisme tient à cette convention : deux widgets éclairés de deux
 /// côtés différents sur le même écran, et la profondeur s'effondre.
 enum ClayRelief {

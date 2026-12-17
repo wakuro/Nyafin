@@ -6,33 +6,23 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'jellyfin.dart';
-import 'shared/widgets/clay/clay_button.dart';
-
-const palettes = {
-  'Iris': Color(0xff57448c),
-  'Océan': Color(0xff305e78),
-  'Prune': Color(0xff643e5b),
-  'Sauge': Color(0xff44654c),
-  'Ambre': Color(0xff805120),
-  'Corail': Color(0xff913f42),
-  'Lagon': Color(0xff246761),
-  'Ardoise': Color(0xff4a5264),
-};
 
 class Session extends ChangeNotifier {
-  static const storage = FlutterSecureStorage();
+  static const storage = FlutterSecureStorage(
+    mOptions: MacOsOptions(
+      accountName: 'fr.nyafin.nyafin',
+      useDataProtectionKeyChain: false,
+    ),
+  );
   Jellyfin? api;
   bool busy = true, offline = false;
   String? error;
-  String address = '', username = '', palette = 'Iris';
-  ThemeMode mode = ThemeMode.dark;
+  String address = '', username = '';
   SharedPreferences? prefs;
   String device = '';
-  void appearance(String color, ThemeMode theme) {
-    palette = color;
-    mode = theme;
-    prefs?.setString('palette', color);
-    prefs?.setString('theme', theme.name);
+  void clearError() {
+    error = null;
+    offline = false;
     notifyListeners();
   }
 
@@ -44,8 +34,6 @@ class Session extends ChangeNotifier {
     Jellyfin? saved;
     try {
       prefs = await SharedPreferences.getInstance();
-      palette = prefs!.getString('palette') ?? palette;
-      mode = ThemeMode.values.asNameMap()[prefs!.getString('theme')] ?? mode;
       device =
           prefs!.getString('device') ??
           base64Url.encode(
@@ -142,175 +130,5 @@ class Session extends ChangeNotifier {
     old?.close();
     busy = false;
     notifyListeners();
-  }
-}
-
-class Login extends StatefulWidget {
-  const Login(this.session, {super.key});
-  final Session session;
-  @override
-  State<Login> createState() => _LoginState();
-}
-
-class _LoginState extends State<Login> {
-  late final url = TextEditingController(text: widget.session.address);
-  late final user = TextEditingController(text: widget.session.username);
-  final password = TextEditingController();
-  final form = GlobalKey<FormState>();
-  bool visible = false;
-  @override
-  void dispose() {
-    url.dispose();
-    user.dispose();
-    password.dispose();
-    super.dispose();
-  }
-
-  void submit() {
-    if (form.currentState!.validate()) {
-      widget.session.login(url.text, user.text, password.text);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = widget.session,
-        theme = Theme.of(context),
-        colors = theme.colorScheme;
-    return Scaffold(
-      body: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: RadialGradient(
-            center: const Alignment(0, -.7),
-            radius: 1.15,
-            colors: [
-              colors.primaryContainer.withValues(alpha: .5),
-              theme.scaffoldBackgroundColor,
-            ],
-          ),
-        ),
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 430),
-                child: Form(
-                  key: form,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(22),
-                        child: Image.asset('assets/mark.png', width: 80),
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        'Nyaniflix',
-                        style: theme.textTheme.headlineLarge?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Connexion à votre serveur Jellyfin',
-                        style: theme.textTheme.bodyLarge,
-                      ),
-                      const SizedBox(height: 30),
-                      if (!s.offline) ...[
-                        TextFormField(
-                          controller: url,
-                          keyboardType: TextInputType.url,
-                          autocorrect: false,
-                          textInputAction: TextInputAction.next,
-                          decoration: const InputDecoration(
-                            labelText: 'Adresse du serveur',
-                            hintText: 'https://jellyfin.exemple.fr',
-                            prefixIcon: Icon(Icons.dns_outlined),
-                          ),
-                          validator: (v) {
-                            try {
-                              serverUri(v!);
-                              return null;
-                            } catch (_) {
-                              return 'Adresse attendue : http://192.168.1.10:8096';
-                            }
-                          },
-                        ),
-                        const SizedBox(height: 16),
-                        TextFormField(
-                          controller: user,
-                          autocorrect: false,
-                          textInputAction: TextInputAction.next,
-                          decoration: const InputDecoration(
-                            labelText: 'Nom d’utilisateur',
-                            prefixIcon: Icon(Icons.person_outline),
-                          ),
-                          validator: (v) => v!.trim().isEmpty
-                              ? 'Indiquez votre identifiant'
-                              : null,
-                        ),
-                        const SizedBox(height: 16),
-                        TextFormField(
-                          controller: password,
-                          obscureText: !visible,
-                          enableSuggestions: false,
-                          autocorrect: false,
-                          onFieldSubmitted: (_) => submit(),
-                          decoration: InputDecoration(
-                            labelText: 'Mot de passe',
-                            prefixIcon: const Icon(Icons.lock_outline),
-                            suffixIcon: IconButton(
-                              tooltip: visible ? 'Masquer' : 'Afficher',
-                              onPressed: () =>
-                                  setState(() => visible = !visible),
-                              icon: Icon(
-                                visible
-                                    ? Icons.visibility_off
-                                    : Icons.visibility,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                      if (s.error != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 18),
-                          child: Text(
-                            s.error!,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: colors.error),
-                          ),
-                        ),
-                      const SizedBox(height: 24),
-                      ClayButton(
-                        label: s.busy
-                            ? 'Connexion…'
-                            : s.offline
-                            ? 'Réessayer'
-                            : 'Se connecter',
-                        expand: true,
-                        icon: Icons.arrow_forward_rounded,
-                        variant: ClayVariant.primary,
-                        onPressed: s.busy
-                            ? null
-                            : s.offline
-                            ? s.start
-                            : submit,
-                      ),
-                      if (s.offline)
-                        TextButton(
-                          onPressed: s.busy ? null : () => s.logout(),
-                          child: const Text('Oublier ce serveur'),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }

@@ -3,6 +3,26 @@ import 'jellyfin.dart';
 Duration fromTicks(int? ticks) => Duration(microseconds: (ticks ?? 0) ~/ 10);
 int ticks(Duration position) => position.inMicroseconds * 10;
 
+({int? audio, int? subtitle}) preferredTracks(
+  Iterable<Json> tracks, {
+  required bool vf,
+}) {
+  bool french(Json t) =>
+      ['fra', 'fre', 'fr'].contains(t['Language']?.toString().toLowerCase());
+  final audio = tracks.where((t) => t['Type'] == 'Audio');
+  final dub = audio.where(french).firstOrNull;
+  final original = audio.where((t) => !french(t)).firstOrNull;
+  final sub = tracks
+      .where(
+        (t) => t['Type'] == 'Subtitle' && french(t) && t['IsForced'] != true,
+      )
+      .firstOrNull;
+  if (dub != null && (vf || original == null || sub == null)) {
+    return (audio: dub['Index'], subtitle: -1);
+  }
+  return (audio: original?['Index'], subtitle: sub?['Index']);
+}
+
 Uri streamUri(Uri base, String path) {
   final uri = Uri.parse(path);
   final result =
@@ -19,7 +39,7 @@ Uri streamUri(Uri base, String path) {
 }
 
 const profile = {
-  'Name': 'Nyaniflix',
+  'Name': 'Nyafin',
   'MaxStreamingBitrate': 150000000,
   'MaxStaticBitrate': 150000000,
   'DirectPlayProfiles': [
@@ -80,6 +100,7 @@ class Playback {
     String id,
     int position, {
     bool transcode = false,
+    bool automatic = false,
     int? audio,
     int? subtitle,
     String? sourceId,
@@ -101,13 +122,19 @@ class Playback {
         'MediaSourceId': ?sourceId,
       },
     );
-    final sources = (info['MediaSources'] as List? ?? []).whereType<Json>();
+    final sources = (info['MediaSources'] as List? ?? [])
+        .whereType<Json>()
+        .where((s) => sourceId == null || s['Id'] == sourceId);
     final direct = transcode
         ? null
         : sources.where((s) => s['SupportsDirectPlay'] == true).firstOrNull;
     final source =
         direct ?? sources.where((s) => s['TranscodingUrl'] != null).firstOrNull;
     if (source == null) {
+      // Les indices de pistes sont propres à la version écartée.
+      if (automatic && sourceId != null) {
+        return open(api, id, position, transcode: transcode);
+      }
       throw const Failure(
         'Aucun flux compatible. Vérifiez les droits de lecture et de transcodage sur Jellyfin.',
       );

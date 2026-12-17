@@ -41,7 +41,7 @@ class Radii {
   static const BorderRadius rPill = BorderRadius.all(Radius.circular(pill));
 }
 
-/// Durées et courbes. Tout ce qui bouge dans Nyaniflix utilise ces valeurs :
+/// Durées et courbes. Tout ce qui bouge dans Nyafin utilise ces valeurs :
 /// une interface où chaque animation a sa propre durée paraît brouillonne
 /// même quand chaque animation prise isolément est correcte.
 class Motion {
@@ -96,7 +96,7 @@ enum Depth {
   /// Éléments en relief : cartes survolées, boutons.
   raised,
 
-  /// Panneaux flottants : sélecteur de piste, menus.
+  /// Panneaux flottants : sélecteur de source, menus.
   floating,
 
   /// Barre de navigation, superpositions du lecteur.
@@ -129,4 +129,18 @@ extension DepthGeometry on Depth {
     Depth.floating => 20,
     Depth.overlay => 32,
   };
+}
+
+/// Proportions d'image, imposées par les fournisseurs de métadonnées.
+class MediaRatio {
+  const MediaRatio._();
+
+  /// Affiche de la médiathèque.
+  static const double poster = 2 / 3;
+
+  /// Bandeau (backdrop) : ce que le carrousel géant utilise, jamais l'affiche.
+  static const double backdrop = 16 / 9;
+
+  /// Vignette d'épisode.
+  static const double thumbnail = 16 / 9;
 }
