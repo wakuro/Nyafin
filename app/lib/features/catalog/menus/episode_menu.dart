@@ -34,7 +34,7 @@ List<ContextMenuEntry> buildEpisodeMenu(
     try {
       await ref
           .read(catalogRepositoryProvider)
-          .mark(cibles.map((e) => e.id), vu);
+          .mark(cibles.map((e) => e.id), vu, parentId: animeId);
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)

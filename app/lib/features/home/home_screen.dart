@@ -195,14 +195,16 @@ class HomeScreen extends ConsumerWidget {
     );
   }
 
-  /// La reprise locale connaît l'épisode ; sinon la fiche résout l'autoplay.
+  /// Seules les séries sans épisode identifié passent par la fiche.
   static void play(BuildContext context, WidgetRef ref, AnimeCard card) {
     final resume = (ref.read(continueWatchingProvider).valueOrNull ?? const [])
         .where((i) => i.animeId == card.id)
         .firstOrNull;
 
-    if (resume != null) {
-      context.push('/player/${resume.episodeId}?animeId=${resume.animeId}');
+    if (resume != null || card.isMovie) {
+      context.push(
+        '/player/${resume?.episodeId ?? card.id}?animeId=${card.id}',
+      );
     } else {
       context.push('/catalog/${card.id}?autoplay=1', extra: card);
     }

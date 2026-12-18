@@ -325,7 +325,7 @@ class _HoverActions extends StatelessWidget {
               onTap: onPlay!,
               background: p.accentSoft,
               foreground: p.onAccent,
-              tooltip: onMarkWatched == null ? 'Reprendre' : 'Lire',
+              tooltip: 'Regarder',
             ),
           const Spacer(),
           _RoundAction(

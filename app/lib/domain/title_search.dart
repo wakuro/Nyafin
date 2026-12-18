@@ -91,6 +91,7 @@ class TitleIndex {
 }
 
 class TitleSearch {
+  static String sortKey(String title) => _normalize(title);
   TitleSearch(String query) : _term = _normalize(query).replaceAll(' ', '');
 
   final String _term;

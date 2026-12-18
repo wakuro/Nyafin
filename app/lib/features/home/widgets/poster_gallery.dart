@@ -325,7 +325,7 @@ class _GalleryCaption extends ConsumerWidget {
       ),
       onPressed: onPlay,
       icon: const Icon(Icons.play_arrow_rounded, size: 24),
-      label: const Text('Lire'),
+      label: const Text('Regarder'),
     );
     final library = LibraryAction(
       key: ValueKey(card.id),
@@ -338,14 +338,20 @@ class _GalleryCaption extends ConsumerWidget {
       padding: EdgeInsets.symmetric(horizontal: narrow ? 16 : 30),
       child: Column(
         children: [
-          Text(
-            card.displayTitle,
-            textAlign: TextAlign.center,
-            style: text.headlineSmall?.copyWith(
-              fontSize: card.displayTitle.length > 28 ? 24 : 31,
-              height: 1.16,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -1.1,
+          MediaLogo(
+            card: card,
+            centered: true,
+            width: 240,
+            height: 76,
+            fallback: Text(
+              card.displayTitle,
+              textAlign: TextAlign.center,
+              style: text.headlineSmall?.copyWith(
+                fontSize: card.displayTitle.length > 28 ? 24 : 31,
+                height: 1.16,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -1.1,
+              ),
             ),
           ),
           const SizedBox(height: 4),

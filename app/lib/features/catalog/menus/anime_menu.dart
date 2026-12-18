@@ -43,7 +43,8 @@ List<ContextMenuEntry> buildAnimeMenu(
       )
       .firstOrNull;
   final favori = etat?.isFavorite ?? false;
-  final play = reprise?.episodeId ?? episodeId;
+  final play =
+      reprise?.episodeId ?? episodeId ?? (card.isMovie ? card.id : null);
   final messenger = ScaffoldMessenger.maybeOf(context);
 
   Future<void> modifier(LibraryWrite write) async {
@@ -84,7 +85,13 @@ List<ContextMenuEntry> buildAnimeMenu(
       return;
     }
     if (context.mounted) {
-      await modifier(ref.read(setWatchStatusProvider)(card.id, status));
+      await modifier(
+        ref.read(setWatchStatusProvider)(
+          card.id,
+          status,
+          resetConfirmed: etat?.status == WatchStatus.completed,
+        ),
+      );
     }
   }
 

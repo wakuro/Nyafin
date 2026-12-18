@@ -8,7 +8,7 @@ import 'title_search.dart';
 
 /// Le catalogue et la recherche lisent le même index du compte actif.
 final browseIndexProvider = Provider(
-  (ref) => ref.watch(shelfProvider).whenData((s) => s.cards),
+  (ref) => ref.watch(visibleShelfProvider).whenData((s) => s.cards),
 );
 
 /// Préparer les variantes hors du rendu, en laissant la main entre les lots.

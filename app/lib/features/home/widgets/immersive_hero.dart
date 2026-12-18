@@ -30,14 +30,17 @@ class _ImmersiveHero extends ConsumerWidget {
         ? (size.height * .58).clamp(360.0, 620.0)
         : (size.height * .6).clamp(460.0, 800.0);
     final accent = p.isDark ? p.galleryAccent : p.accentGlow;
-    final backdrop = card.bannerImageUrl ?? card.coverImageUrl;
+    final poster = phone && card.coverImageUrl?.isNotEmpty == true;
+    final backdrop = poster
+        ? card.coverImageUrl
+        : card.bannerImageUrl ?? card.coverImageUrl;
     final resume = ref
         .watch(continueWatchingProvider)
         .valueOrNull
         ?.where((e) => e.animeId == card.id)
         .firstOrNull;
     final label = resume == null
-        ? 'Lire'
+        ? 'Regarder'
         : card.isMovie
         ? 'Reprendre'
         : 'Reprendre · Ép. ${resume.episodeNumber}';
@@ -133,7 +136,7 @@ class _ImmersiveHero extends ConsumerWidget {
                     : SmartImage(
                         key: ValueKey(card.id),
                         url: backdrop,
-                        backdrop: card.bannerImageUrl != null,
+                        backdrop: !poster && card.bannerImageUrl != null,
                         alignment: const Alignment(0, -.45),
                       ),
               ),
@@ -242,7 +245,6 @@ class _ImmersiveHero extends ConsumerWidget {
   }
 
   Widget _logo(BuildContext context, bool phone) {
-    final logo = ArtworkScope.url(context, card.logoImageUrl);
     final title = Text(
       card.displayTitle,
       maxLines: 3,
@@ -258,27 +260,12 @@ class _ImmersiveHero extends ConsumerWidget {
         height: 1.05,
       ),
     );
-    return Semantics(
-      header: true,
-      label: card.displayTitle,
-      excludeSemantics: true,
-      child: logo == null || logo.isEmpty
-          ? title
-          : ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: phone ? 270 : 375,
-                maxHeight: phone ? 92 : 130,
-              ),
-              child: Image.network(
-                logo,
-                headers: ArtworkScope.headersFor(context, logo),
-                fit: BoxFit.contain,
-                alignment: phone ? Alignment.center : Alignment.centerLeft,
-                frameBuilder: (_, child, frame, sync) =>
-                    frame == null && !sync ? title : child,
-                errorBuilder: (_, _, _) => title,
-              ),
-            ),
+    return MediaLogo(
+      card: card,
+      fallback: title,
+      centered: phone,
+      width: phone ? 270 : 375,
+      height: phone ? 92 : 130,
     );
   }
 

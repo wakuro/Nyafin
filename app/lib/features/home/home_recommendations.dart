@@ -97,7 +97,7 @@ final categoryCardsProvider = Provider.autoDispose.family((
   ref,
   MediaCategory category,
 ) {
-  final shelf = ref.watch(shelfProvider).valueOrNull;
+  final shelf = ref.watch(visibleShelfProvider).valueOrNull;
   return shelf?.cards.values.where((c) => c.category == category).toList() ??
       const <AnimeCard>[];
 });
@@ -106,7 +106,7 @@ final categoryResumeProvider = Provider.autoDispose.family((
   ref,
   MediaCategory category,
 ) {
-  final cards = ref.watch(shelfProvider).valueOrNull?.cards;
+  final cards = ref.watch(visibleShelfProvider).valueOrNull?.cards;
   final watching = ref.watch(continueWatchingProvider).valueOrNull ?? const [];
   return distinctSeries(
     watching.where((e) => cards?[e.animeId]?.category == category),
@@ -114,10 +114,17 @@ final categoryResumeProvider = Provider.autoDispose.family((
   );
 });
 
-final categoryHeroProvider = Provider.autoDispose.family((
-  ref,
-  MediaCategory category,
-) {
+final categoryHeroProvider = Provider.autoDispose.family(
+  (ref, MediaCategory category) => _categoryHero(ref, category, phone: false),
+);
+final categoryPostersProvider = Provider.autoDispose.family(
+  (ref, MediaCategory category) => _categoryHero(ref, category, phone: true),
+);
+List<AnimeCard> _categoryHero(
+  Ref ref,
+  MediaCategory category, {
+  required bool phone,
+}) {
   final cards = ref.watch(categoryCardsProvider(category));
   final taste = ref.watch(heroTasteProvider);
   if (taste == null) return const <AnimeCard>[];
@@ -130,21 +137,17 @@ final categoryHeroProvider = Provider.autoDispose.family((
     ...eligible,
   ]);
   // Les fiches sans visuel restent accessibles même sur un petit serveur.
+  bool preferred(AnimeCard c) =>
+      (phone ? c.coverImageUrl : c.bannerImageUrl)?.isNotEmpty == true;
+  bool other(AnimeCard c) =>
+      (phone ? c.bannerImageUrl : c.coverImageUrl)?.isNotEmpty == true;
   return ranked
-      .where((c) => c.bannerImageUrl != null)
-      .followedBy(
-        ranked.where(
-          (c) => c.bannerImageUrl == null && c.coverImageUrl != null,
-        ),
-      )
-      .followedBy(
-        ranked.where(
-          (c) => c.bannerImageUrl == null && c.coverImageUrl == null,
-        ),
-      )
+      .where(preferred)
+      .followedBy(ranked.where((c) => !preferred(c) && other(c)))
+      .followedBy(ranked.where((c) => !preferred(c) && !other(c)))
       .take(5)
       .toList();
-});
+}
 
 /// Une seule requête Similar par référence, partagée avec la fiche. Les
 /// résultats sont recoupés avec les bibliothèques visibles du compte actif.

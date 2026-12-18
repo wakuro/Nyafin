@@ -41,11 +41,10 @@ class ContinueWatchingRail extends StatelessWidget {
     if (items.isEmpty) return const SizedBox.shrink();
 
     final phone = AppShell.isPhone(context);
-    final width =
-        (MediaQuery.sizeOf(context).width - (phone ? 64 : 2 * Space.md)).clamp(
-          1.0,
-          336.0,
-        );
+    final screen = MediaQuery.sizeOf(context).width;
+    final width = phone
+        ? (screen * .62).clamp(1.0, 336.0)
+        : (screen - 2 * Space.md).clamp(1.0, 336.0);
     return HomeRail(
       title: upNext ? 'À suivre' : 'Continuer à regarder',
       subtitle: phone

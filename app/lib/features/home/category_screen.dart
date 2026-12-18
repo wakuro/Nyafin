@@ -58,9 +58,7 @@ class _HomePoster extends ConsumerWidget {
       progressLabel: date == null ? null : viewing?.label(card),
       onTap: () => context.push('/catalog/$id', extra: card),
       onMarkWatched: mark,
-      onPlay: episode == null
-          ? null
-          : () => context.push('/player/$episode?animeId=$id'),
+      onPlay: () => HomeScreen.play(context, ref, card),
     );
     return latest == null
         ? AnimeContextMenu(card: card, child: poster)

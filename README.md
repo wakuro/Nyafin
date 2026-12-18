@@ -14,6 +14,10 @@ Client natif Jellyfin en français pour les films, séries et animés. Nyafin re
 
 Jellyfin conserve les favoris, la progression et le statut vu/non vu. Les listes personnelles (« À voir », « En pause », « Abandonné »), les goûts et les préférences de lecture restent sur cet appareil, par serveur et par compte. L’apparence et les animations sont communes aux profils de l’appareil.
 
+Dans **Collection**, sélectionnez une carte sous **Bibliothèques**, puis **Explorer** pour ouvrir sa sélection. Sur téléphone, les cartes de catégories ouvrent directement leur page. **Genres** et **A–Z** permettent de parcourir les œuvres de toutes les bibliothèques. Les premiers titres apparaissent pendant le chargement du reste du catalogue.
+
+**Regarder** lance directement un film ou reprend un épisode identifié. À la fermeture du lecteur, Nyafin demande à Jellyfin le suivi de l’œuvre concernée. Les dernières fiches consultées restent en mémoire jusqu’à deux minutes, dans la limite de seize fiches par session.
+
 La lecture privilégie le fichier original compatible de meilleure définition. Si nécessaire, Nyafin demande à Jellyfin de conserver la vidéo en changeant de conteneur ou en convertissant le son. En dernier recours, le serveur peut réencoder la vidéo selon les droits du compte. Dans **Paramètres → Lecture**, choisissez la préférence VF ou VOSTFR.
 
 Les animés sont identifiés par la bibliothèque dédiée ou les métadonnées Jellyfin : genre ou étiquette explicite, identifiant de catalogue d’animés, ou animation de production japonaise. Dans une bibliothèque mixte, l’étiquette `Anime` permet de préciser le classement d’une œuvre.

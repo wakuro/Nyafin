@@ -111,6 +111,12 @@ void main() {
       expect(find.text('Collection'), findsOneWidget);
       if (phone) {
         expect(find.text('Animés'), findsNothing);
+        final rail = tester.widget<HomeRail>(
+          find.byWidgetPredicate(
+            (w) => w is HomeRail && w.title == 'Continuer à regarder',
+          ),
+        );
+        expect(rail.itemWidth, closeTo(size.width * .62, .01));
         expect(find.text('Bibliothèque'), findsOneWidget);
         expect(find.text('Profil'), findsOneWidget);
       } else {
@@ -204,8 +210,79 @@ void main() {
       await tester.tap(find.text('Films').first);
       await tester.pumpAndSettle();
       expect(tester.widget<HeroCarousel>(hero).items.single.id, 'd');
+      expect(find.text('Regarder'), findsOneWidget);
       expect(find.text('Reprendre la lecture'), findsNothing);
       expect(find.textContaining('Parce que vous avez vu'), findsNothing);
+    });
+    testWidgets('Collection : filtres, bibliothèque mixte et A–Z ($size)', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final session = Session()
+        ..api = _Mixed()
+        ..busy = false;
+      await tester.pumpWidget(NyafinApp(session: session));
+      await tester.pumpAndSettle();
+      Future<void> tap(String label) async {
+        final target = find.text(label).first;
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('Collection');
+      expect(find.text('Collection'), findsNWidgets(size.width < 600 ? 1 : 2));
+      expect(find.text('Explorer'), findsOneWidget);
+      if (size.width < 600) {
+        await tester.drag(find.text('Séries').first, const Offset(-265, 0));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Vidéos'), findsWidgets);
+      await tap('Vidéos');
+      expect(tester.widget<HomeRail>(find.byType(HomeRail)).itemCount, 6);
+      await tap('Genres');
+      await tap('Aventure');
+      Future<List<String>> titles() async {
+        // La grille mobile ne construit les dernières lignes qu'au défilement.
+        final found = <String>{};
+        void collect() => found.addAll(
+          tester
+              .widgetList<PosterCard>(find.byType(PosterCard))
+              .map((w) => w.card.displayTitle),
+        );
+        collect();
+        if (size.width < 600) {
+          await tester.drag(
+            find.byType(CustomScrollView),
+            const Offset(0, -510),
+          );
+          await tester.pumpAndSettle();
+          collect();
+          await tester.drag(
+            find.byType(CustomScrollView),
+            const Offset(0, 700),
+          );
+          await tester.pumpAndSettle();
+        }
+        return found.toList();
+      }
+
+      expect(await titles(), ['Horizon', 'Lune', 'Nuages', 'Soleil', 'Vent']);
+      await tap('A–Z');
+      expect(await titles(), [
+        'Horizon',
+        'Lune',
+        'Nuages',
+        'Pluie',
+        'Soleil',
+        'Vent',
+      ]);
+      await tap('L');
+      expect(tester.widget<PosterCard>(find.byType(PosterCard)).card.id, 'd');
+      await tap('Bibliothèques');
+      expect(find.text('Explorer'), findsOneWidget);
     });
   }
 }

@@ -5,118 +5,241 @@ import 'package:go_router/go_router.dart';
 import '../../core/di/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/entities/anime.dart';
-import '../../domain/series.dart';
+import '../../domain/repositories/catalog_repository.dart';
+import '../../domain/title_search.dart';
 import '../../shared/widgets/app_shell.dart';
 import '../../shared/widgets/clay/clay_chip.dart';
-import '../../shared/widgets/clay/clay_progress.dart';
+import '../../shared/widgets/clay/clay_button.dart';
 import '../../shared/widgets/clay/clay_tappable.dart';
 import '../../shared/widgets/media/poster_card.dart';
+import '../../shared/widgets/media/media_logo.dart';
 import '../../shared/widgets/media/smart_image.dart';
 import '../../shared/widgets/nyanim_state.dart';
-import '../../shared/widgets/spatial/ambient_backdrop.dart';
 import '../catalog/menus/anime_menu.dart';
 import '../home/home_controller.dart';
+import '../home/home_screen.dart';
+import '../home/widgets/home_rail.dart';
 import '../search/browse_index.dart';
 import '../search/search_overlay.dart';
-import 'phone_catalog.dart';
 
 export '../search/browse_index.dart' show browseIndexProvider;
 
-part 'browse_phone.dart';
+part 'cinemascope.dart';
 
-class BrowseScreen extends ConsumerWidget {
+class BrowseScreen extends ConsumerStatefulWidget {
   const BrowseScreen({super.key, this.filter});
 
   final String? filter;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<BrowseScreen> createState() => _BrowseScreenState();
+}
+
+enum _Mode {
+  libraries('Bibliothèques'),
+  genres('Genres'),
+  alphabet('A–Z');
+
+  const _Mode(this.label);
+  final String label;
+}
+
+// Ne retrier les titres qu'au changement d'index, pas à chaque sélection
+// de lettre, de genre ou mise à jour du suivi.
+final _groupsProvider = Provider.autoDispose.family((ref, _Mode mode) {
+  final index = ref.watch(browseIndexProvider.select((v) => v.valueOrNull));
+  final all = index?.values.toList() ?? <AnimeCard>[];
+  final groups = <String, List<AnimeCard>>{};
+  if (mode != _Mode.libraries) {
+    final keys = {
+      for (final c in all) c.id: TitleSearch.sortKey(c.displayTitle),
+    };
+    all.sort((a, b) => keys[a.id]!.compareTo(keys[b.id]!));
+    final letter = RegExp('[A-Z]');
+    final labels = <String, String>{};
+    for (final c in all) {
+      final key = keys[c.id]!;
+      if (mode == _Mode.alphabet) {
+        final initial = key.isEmpty ? '#' : key.characters.first.toUpperCase();
+        (groups[letter.hasMatch(initial) ? initial : '#'] ??= []).add(c);
+      } else {
+        final seen = <String>{};
+        for (final genre in c.genres.map(genreLabel)) {
+          final label = labels.putIfAbsent(genre.toLowerCase(), () => genre);
+          if (label.isNotEmpty && seen.add(label)) {
+            (groups[label] ??= []).add(c);
+          }
+        }
+      }
+    }
+  }
+  final labels = groups.keys.toList()
+    ..sort((a, b) => TitleSearch.sortKey(a).compareTo(TitleSearch.sortKey(b)));
+  return (all: all, groups: groups, labels: labels);
+});
+
+class _BrowseScreenState extends ConsumerState<BrowseScreen> {
+  _Mode mode = _Mode.libraries;
+  String? selected, filter;
+
+  @override
+  void initState() {
+    super.initState();
+    selected = widget.filter;
+  }
+
+  void switchMode(_Mode next) => setState(() {
+    mode = next;
+    filter = null;
+  });
+
+  Widget controls(BuildContext context, bool phone) {
+    final p = context.palette;
+    final bar = DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.surfaceRaised.withValues(alpha: .94),
+        borderRadius: Radii.rPill,
+        border: Border.all(color: p.hairline),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final tab in _Mode.values)
+              Semantics(
+                selected: mode == tab,
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    minimumSize: Size(44, phone ? 38 : 42),
+                    padding: EdgeInsets.symmetric(horizontal: phone ? 12 : 20),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    backgroundColor: mode == tab ? p.accentSoft : null,
+                    foregroundColor: mode == tab ? p.onAccent : p.textHigh,
+                  ),
+                  onPressed: () => switchMode(tab),
+                  child: Text(
+                    tab.label,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: phone ? 14 : 15,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    return Row(
+      children: [
+        if (!phone) ...[
+          Expanded(
+            child: Text(
+              'Collection',
+              style: Theme.of(context).textTheme.displaySmall
+                  ?.copyWith(fontWeight: FontWeight.w700),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 12),
+        ],
+        Expanded(
+          flex: phone ? 1 : 2,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: bar,
+          ),
+        ),
+        if (phone) ...[
+          const SizedBox(width: 6),
+          IconButton.filled(
+            tooltip: 'Rechercher',
+            style: IconButton.styleFrom(
+              backgroundColor: p.surfaceRaised,
+              foregroundColor: p.textHigh,
+            ),
+            onPressed: () => showSearchOverlay(context),
+            icon: const Icon(Icons.search_rounded),
+          ),
+        ],
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final refresh = ref.watch(homeRefreshProvider);
     final index = ref.watch(browseIndexProvider);
-    final all = index.valueOrNull?.values.toList() ?? <AnimeCard>[];
+    final (:all, :groups, :labels) = ref.watch(_groupsProvider(mode));
     final phone = AppShell.isPhone(context);
-    final cards = _cards(all);
     final narrow = MediaQuery.sizeOf(context).width < 700;
     final gutter = phone
-        ? phoneGutter
+        ? 16.0
         : narrow
         ? Space.md
         : Space.gutter;
     final text = Theme.of(context).textTheme;
 
-    void select(String? filter) {
-      final query = {'f': ?filter};
-      final location = Uri(
-        path: '/browse',
-        queryParameters: query.isEmpty ? null : query,
-      ).toString();
-      if (phone && context.canPop()) {
-        context.replace(location);
-      } else {
-        context.go(location);
-      }
-    }
-
-    final discover = phone && filter == null && cards.any(_illustrated);
-    final scroll = CustomScrollView(
-      key: phone ? ValueKey(filter) : null,
+    final discover = mode == _Mode.libraries && all.isNotEmpty;
+    final cards = groups[filter] ?? all;
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(
+        gutter,
+        phone ? 8 : AppShell.topInset,
+        gutter,
+        16,
+      ),
+      child: controls(context, phone),
+    );
+    return CustomScrollView(
+      key: ValueKey(mode),
       slivers: [
-        if (phone)
+        if (discover)
           SliverToBoxAdapter(
-            child: _BrowseHeader(filter: filter, select: select),
+            child: _CinemaScope(
+              header: header,
+              gutter: gutter,
+              all: all,
+              selected: selected,
+              select: (id) => setState(() => selected = id),
+            ),
           )
         else
+          SliverToBoxAdapter(child: header),
+        if (all.isNotEmpty && refresh.hasError && !refresh.isLoading)
+          SliverToBoxAdapter(
+            child: TextButton.icon(
+              onPressed: () => ref.invalidate(revisionProvider),
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Catalogue incomplet · Réessayer'),
+            ),
+          ),
+        if (!discover && cards.isNotEmpty) ...[
           SliverToBoxAdapter(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                gutter,
-                AppShell.topInset + Space.lg,
-                gutter,
-                Space.lg,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 24),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 8,
                 children: [
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      'Collection',
-                      style: narrow ? text.headlineSmall : text.displaySmall,
+                  for (final label in <String?>[null, ...labels])
+                    ClayChip(
+                      label: label ?? 'Tout',
+                      selected: label == filter,
+                      onTap: () => setState(() => filter = label),
                     ),
-                  ),
-                  if (cards.isNotEmpty) ...[
-                    const SizedBox(height: Space.xs),
-                    Text(
-                      '${cards.length} œuvre${cards.length > 1 ? 's' : ''} '
-                      'dans votre catalogue Jellyfin',
-                      style: text.bodyMedium,
-                    ),
-                  ],
-                  const SizedBox(height: Space.lg),
-                  Wrap(
-                    spacing: Space.xs,
-                    children: [
-                      for (final f in _BrowseHeader._formats.entries)
-                        ClayChip(
-                          label: f.value,
-                          selected: filter == f.key,
-                          onTap: () => select(f.key),
-                        ),
-                    ],
-                  ),
                 ],
               ),
             ),
           ),
-        // Le réseau ne bloque jamais la consultation du catalogue Jellyfin.
-        if (discover)
-          _Discovery(cards: cards, select: select)
-        else if (cards.isNotEmpty)
           SliverPadding(
             padding: EdgeInsets.symmetric(horizontal: gutter),
             sliver: _BrowseGrid(cards: cards),
-          )
-        else if (all.isEmpty && (index.isLoading || refresh.isLoading))
+          ),
+        ] else if (all.isEmpty && (index.isLoading || refresh.isLoading))
           SliverToBoxAdapter(
             child: Semantics(
               liveRegion: true,
@@ -141,17 +264,7 @@ class BrowseScreen extends ConsumerWidget {
               },
             ),
           )
-        else if (all.isNotEmpty)
-          SliverToBoxAdapter(
-            child: NyanimState(
-              title: 'Aucune œuvre dans ce format',
-              message: 'Essayez un autre filtre dans votre catalogue.',
-              icon: Icons.filter_alt_off_outlined,
-              action: 'Tout afficher',
-              onAction: () => select(null),
-            ),
-          )
-        else
+        else if (all.isEmpty)
           SliverToBoxAdapter(
             child: NyanimState(
               title: 'Le catalogue Jellyfin est vide',
@@ -165,20 +278,6 @@ class BrowseScreen extends ConsumerWidget {
         const SliverToBoxAdapter(child: SizedBox(height: Space.xxxl)),
       ],
     );
-    return phone
-        ? scroll
-        : AmbientBackdrop(tone: context.palette.brand, child: scroll);
-  }
-
-  List<AnimeCard> _cards(List<AnimeCard> all) {
-    var result = all;
-    final category = MediaCategory.fromKey(filter);
-    if (category != null) {
-      result = result.where((c) => c.category == category).toList();
-    }
-
-    result.sort((a, b) => (b.averageScore ?? 0).compareTo(a.averageScore ?? 0));
-    return seriesCards(result);
   }
 }
 
@@ -215,6 +314,7 @@ class _BrowseGrid extends ConsumerWidget {
             child: PosterCard(
               key: ValueKey(cards[i].id),
               card: cards[i],
+              onPlay: () => HomeScreen.play(context, ref, cards[i]),
               progress: progress?[cards[i].id]?.fraction(cards[i]),
               subtitle: progress?[cards[i].id]?.label(cards[i]),
               onTap: () =>

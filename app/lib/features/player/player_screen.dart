@@ -147,7 +147,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   @override
   void initState() {
     super.initState();
-    refreshCatalog = ref.read(catalogRepositoryProvider).refresh;
+    final repo = ref.read(catalogRepositoryProvider);
+    final parent = widget.animeId;
+    final id = widget.episodeId;
+    refreshCatalog = () {
+      if (item['Type'] != 'Trailer') {
+        repo.changed(parent ?? item['SeriesId'] as String? ?? id);
+      }
+    };
     subscriptions.addAll([
       player.stream.buffering.listen((b) {
         if (_active && b != _buffering) setState(() => _buffering = b);
@@ -261,6 +268,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   Future<void> _open(Future<Playback> Function() negotiate) async {
     final key = ++attempt;
+    final resumeIndex = ref
+        .read(catalogRepositoryProvider)
+        .prioritizePlayback();
     setState(() {
       loading = true;
       error = null;
@@ -305,6 +315,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         loading = false;
         error = problem(e);
       });
+    } finally {
+      resumeIndex();
     }
   }
 

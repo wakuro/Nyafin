@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/result.dart';
@@ -39,15 +41,49 @@ Future<Result<T, AppFailure>> _result<T>(Future<T> Function() task) async {
 }
 
 class JellyfinCatalog {
-  JellyfinCatalog(this.api, this.profileKey, this.refresh);
+  JellyfinCatalog(this.api, this.profileKey, this.refresh, {this.onChanged});
   final Jellyfin api;
   final String profileKey;
   final void Function() refresh;
+  final void Function(String id, bool playback)? onChanged;
+  void changed(String id, {bool playback = true}) {
+    _inFlight.remove(id);
+    if (onChanged == null) {
+      refresh();
+    } else {
+      onChanged!(id, playback);
+    }
+  }
+
+  // Ne partager que les lectures simultanées : la reprise du lecteur est
+  // toujours demandée directement à Jellyfin par Playback.prepare.
+  final _inFlight = <String, Future<Json>>{};
+  Future<Json> _item(String id) {
+    final pending = _inFlight[id];
+    if (pending != null) return pending;
+    late final Future<Json> request;
+    request = api.get('Items/$id').then((v) => v as Json).whenComplete(() {
+      if (identical(request, _inFlight[id])) _inFlight.remove(id);
+    });
+    return _inFlight[id] = request;
+  }
+
   static const fields =
       'Overview,Genres,OriginalTitle,RecursiveItemCount,DateCreated,Tags,ProductionLocations,ProviderIds';
   final _states = <String, UserAnimeState>{};
   final _series = <String>{};
   final _animeIds = <String>{};
+
+  // Laisser finir les requêtes déjà parties, puis céder la bande passante à
+  // mpv jusqu'à l'ouverture du flux, y compris si deux tentatives se croisent.
+  final _opening = <Completer<void>>{};
+  void Function() prioritizePlayback() {
+    final gate = Completer<void>();
+    _opening.add(gate);
+    return () {
+      if (_opening.remove(gate)) gate.complete();
+    };
+  }
 
   // Un film animé reste un film pour la lecture. La rubrique est déterminée
   // séparément, uniquement à partir des informations fournies par Jellyfin.
@@ -134,46 +170,80 @@ class JellyfinCatalog {
     );
   }
 
-  Future<List<Json>> _pages(String path, Json query) async {
-    final list = <Json>[];
-    while (true) {
+  // Les premières pages passent avant le fond de catalogue. Réserver les
+  // emplacements dans l'ordre de Jellyfin, indépendamment du temps réseau.
+  Future<List<List<Json>>> _pages(
+    String path,
+    List<Json> queries, {
+    void Function(List<List<Json>> rows)? preview,
+    bool Function()? cancelled,
+  }) async {
+    const limit = 300;
+    final pages = [for (final _ in queries) <List<Json>>[]];
+    List<List<Json>> collect() => [
+      for (final group in pages) group.expand((p) => p).toList(),
+    ];
+    final queue = [for (var i = 0; i < queries.length; i++) (i, 0, limit)];
+    var cursor = 0;
+    Future<void> fetch((int, int, int) job) async {
+      final (i, start, count) = job;
       final response = await api.get(path, {
-        ...query,
-        'startIndex': list.length,
-        'limit': 300,
+        ...queries[i],
+        'startIndex': start,
+        'limit': count,
       });
-      final page = items(response);
-      if (page.isEmpty) break;
-      list.addAll(page);
-      if (list.length >= (response['TotalRecordCount'] ?? list.length)) break;
-    }
-    return list;
-  }
-
-  // Trois bibliothèques au plus en vol ; les pages d'une même bibliothèque
-  // restent séquentielles et l'ordre d'affichage est celui de UserViews.
-  Future<List<List<Json>>> _libraries(List<Json> views) async {
-    final results = List<List<Json>>.filled(views.length, const []);
-    var next = 0;
-    Future<void> worker() async {
-      while (next < views.length) {
-        final index = next++;
-        results[index] = await _pages('Items', {
-          'parentId': views[index]['Id'],
-          'recursive': true,
-          'includeItemTypes': 'Movie,Series',
-          'fields': fields,
-          'sortBy': 'DateCreated',
-          'sortOrder': 'Descending',
-        });
+      final rows = items(response);
+      if (start == 0) {
+        pages[i].add(rows);
+        if (rows.isEmpty) return;
+        final total = response['TotalRecordCount'] as int? ?? rows.length;
+        // Certains serveurs imposent une limite inférieure à la nôtre.
+        for (var offset = rows.length; offset < total; offset += rows.length) {
+          pages[i].add(const []);
+          queue.add((i, offset, rows.length));
+        }
+      } else {
+        pages[i][start ~/ count] = rows;
       }
     }
 
-    await Future.wait([for (final _ in views.take(3)) worker()]);
-    return results;
+    var failed = false;
+    bool active() =>
+        !failed && cursor < queue.length && !(cancelled?.call() ?? false);
+    await Future.wait([
+      for (var i = 0; i < 3 && active(); i++) fetch(queue[cursor++]),
+    ]);
+    if (active() && preview != null) {
+      final first = collect();
+      if (first.any((group) => group.isNotEmpty)) preview(first);
+    }
+    Future<void> worker() async {
+      while (active()) {
+        if (path == 'Items' && _opening.isNotEmpty) {
+          await _opening.first.future;
+          continue;
+        }
+        try {
+          await fetch(queue[cursor++]);
+        } catch (_) {
+          // Une page manquante rend l'index incomplet. Garder l'aperçu et
+          // arrêter les autres files avant qu'elles lancent de nouvelles pages.
+          failed = true;
+          rethrow;
+        }
+      }
+    }
+
+    await Future.wait([
+      for (var i = 0; i < 3 && active(); i++) worker(),
+    ], eagerError: true);
+    return collect();
   }
 
-  Future<Shelf> shelf() async {
+  Future<Shelf> shelf({
+    void Function(Shelf)? preview,
+    bool Function()? cancelled,
+  }) async {
     final views = items(await api.get('UserViews'))
         .where(
           (v) => [
@@ -186,11 +256,39 @@ class JellyfinCatalog {
         )
         .toList();
     final prefs = await SharedPreferences.getInstance();
+    final libraries = await _pages(
+      'Items',
+      [
+        for (final view in views)
+          {
+            'parentId': view['Id'],
+            'recursive': true,
+            'includeItemTypes': 'Movie,Series',
+            'fields': fields,
+            'sortBy': 'DateCreated',
+            'sortOrder': 'Descending',
+          },
+      ],
+      cancelled: cancelled,
+      preview: preview == null
+          ? null
+          : (rows) => preview(_buildShelf(views, rows, prefs)),
+    );
+    if (cancelled?.call() ?? false) {
+      throw const Failure('Actualisation remplacée.');
+    }
+    return _buildShelf(views, libraries, prefs);
+  }
+
+  Shelf _buildShelf(
+    List<Json> views,
+    List<List<Json>> libraries,
+    SharedPreferences prefs,
+  ) {
     final cards = <String, AnimeCard>{};
     final states = <String, UserAnimeState>{};
     final viewing = <String, Viewing>{};
     final sections = <HomeSection>[];
-    final libraries = await _libraries(views);
     for (final (index, view) in views.indexed) {
       final videos = libraries[index];
       final dedicated = _animeLibrary.hasMatch(view['Name'].toString().trim());
@@ -203,42 +301,7 @@ class JellyfinCatalog {
         );
         cards[c.id] = c;
         group.add(c);
-        final user = v['UserData'] ?? <String, dynamic>{};
-        final percent = (user['PlayedPercentage'] as num?)?.toDouble();
-        final total = c.episodeCount ?? 0;
-        final seen = watched(v)
-            ? total
-            : (total - (user['UnplayedItemCount'] as int? ?? total)).clamp(
-                0,
-                total,
-              );
-        viewing[c.id] = Viewing(seen, percent);
-        final favorite = user['IsFavorite'] == true;
-        final saved = prefs.getString('status.$profileKey.${c.id}');
-        final started = position(v) > 0 || seen > 0 || (percent ?? 0) > 0;
-        if (!favorite && !watched(v) && !started && saved == null) continue;
-        final status = watched(v)
-            ? WatchStatus.completed
-            : saved != null && saved != 'listed'
-            ? watchStatusFromWire(saved)
-            : started
-            ? WatchStatus.watching
-            : WatchStatus.planToWatch;
-        states[c.id] = UserAnimeState(
-          animeId: c.id,
-          status: status,
-          isFavorite: favorite,
-          totalWatchTimeSeconds: c.isMovie && watched(v)
-              ? fromTicks(v['RunTimeTicks']).inSeconds
-              : fromTicks(position(v)).inSeconds +
-                    seen * fromTicks(v['RunTimeTicks']).inSeconds,
-          episodesWatched: seen,
-          updatedAt:
-              DateTime.tryParse(
-                user['LastPlayedDate'] ?? v['DateCreated'] ?? '',
-              ) ??
-              DateTime(1970),
-        );
+        _applyUserData(c, v, prefs, states, viewing);
       }
       if (group.isNotEmpty) {
         sections.add(
@@ -269,6 +332,81 @@ class JellyfinCatalog {
   }
 
   static final _safeId = RegExp(r'^[a-zA-Z0-9_-]+$');
+
+  void _applyUserData(
+    AnimeCard c,
+    Json v,
+    SharedPreferences prefs,
+    Map<String, UserAnimeState> states,
+    Map<String, Viewing> viewing,
+  ) {
+    final user = v['UserData'] ?? <String, dynamic>{};
+    final percent = (user['PlayedPercentage'] as num?)?.toDouble();
+    final total = c.episodeCount ?? 0;
+    final seen = watched(v)
+        ? total
+        : (total - (user['UnplayedItemCount'] as int? ?? total)).clamp(
+            0,
+            total,
+          );
+    viewing[c.id] = Viewing(seen, percent);
+    final favorite = user['IsFavorite'] == true;
+    final saved = prefs.getString('status.$profileKey.${c.id}');
+    final started = position(v) > 0 || seen > 0 || (percent ?? 0) > 0;
+    if (!favorite && !watched(v) && !started && saved == null) {
+      states.remove(c.id);
+      return;
+    }
+    final status = watched(v)
+        ? WatchStatus.completed
+        : saved != null && saved != 'listed'
+        ? watchStatusFromWire(saved)
+        : started
+        ? WatchStatus.watching
+        : WatchStatus.planToWatch;
+    states[c.id] = UserAnimeState(
+      animeId: c.id,
+      status: status,
+      isFavorite: favorite,
+      totalWatchTimeSeconds: c.isMovie && watched(v)
+          ? fromTicks(v['RunTimeTicks']).inSeconds
+          : fromTicks(position(v)).inSeconds +
+                seen * fromTicks(v['RunTimeTicks']).inSeconds,
+      episodesWatched: seen,
+      updatedAt:
+          DateTime.tryParse(user['LastPlayedDate'] ?? v['DateCreated'] ?? '') ??
+          DateTime(1970),
+    );
+  }
+
+  Future<Json> readProgress(String id) => _item(id);
+
+  Shelf updateProgress(
+    Shelf shelf,
+    String id,
+    Json item,
+    SharedPreferences prefs,
+  ) {
+    final card = shelf.cards[id];
+    if (card == null || item['Id'] != id || item['UserData'] == null) {
+      throw const Failure('Suivi incomplet.');
+    }
+    final states = {...shelf.states};
+    final viewing = {...shelf.viewing};
+    _applyUserData(card, item, prefs, states, viewing);
+    if (states[id] case final state?) {
+      _states[id] = state;
+    } else {
+      _states.remove(id);
+    }
+    return (
+      cards: shelf.cards,
+      sections: shelf.sections,
+      states: states,
+      viewing: viewing,
+    );
+  }
+
   static final _voiceRole = RegExp(r'\b(voice|voix)\b', caseSensitive: false);
 
   static String? _text(Object? value) {
@@ -370,15 +508,15 @@ class JellyfinCatalog {
     if (!_safeId.hasMatch(id)) {
       throw const Failure('Identifiant de fiche invalide.');
     }
-    Future<List<Json>> loadEpisodes() => _pages('Shows/$id/Episodes', {
-      'isMissing': false,
-      'fields': 'Overview',
-    });
+    Future<List<Json>> loadEpisodes() async =>
+        (await _pages('Shows/$id/Episodes', [
+          {'isMissing': false, 'fields': 'Overview'},
+        ])).single;
     late final Json item;
     List<Json>? loaded;
     await Future.wait<void>([
-      api.get('Items/$id').then((value) {
-        item = value as Json;
+      _item(id).then((value) {
+        item = value;
       }),
       if (_series.contains(id))
         loadEpisodes().then((rows) {
@@ -538,7 +676,11 @@ class JellyfinCatalog {
     return getTaste();
   }
 
-  Future<void> mark(Iterable<String> ids, bool played) async {
+  Future<void> mark(
+    Iterable<String> ids,
+    bool played, {
+    String? parentId,
+  }) async {
     try {
       for (final id in ids) {
         final path = 'UserPlayedItems/$id';
@@ -549,7 +691,8 @@ class JellyfinCatalog {
         }
       }
     } finally {
-      refresh();
+      final target = parentId ?? ids.firstOrNull;
+      if (target != null) changed(target);
     }
   }
 
@@ -557,6 +700,7 @@ class JellyfinCatalog {
     String id,
     UserAnimeState? Function(UserAnimeState?) update, {
     bool undoableAddition = false,
+    bool resetConfirmed = false,
   }) => _result(() async {
     final previous = _states[id];
     final value = update(previous);
@@ -576,6 +720,12 @@ class JellyfinCatalog {
       await prefs.remove(key);
     } else {
       if (previous?.status == WatchStatus.completed) {
+        // Le statut peut avoir changé depuis l'ouverture du menu.
+        if (!resetConfirmed) {
+          throw const Failure(
+            'Le suivi a changé. Rouvrez le menu pour confirmer.',
+          );
+        }
         await api.delete('UserPlayedItems/$id');
       }
       // L'ajout simple suit la progression, un choix explicite la remplace.
@@ -585,7 +735,12 @@ class JellyfinCatalog {
       );
     }
     _states[id] = value;
-    refresh();
+    changed(
+      id,
+      playback:
+          (previous?.status == WatchStatus.completed) !=
+          (value.status == WatchStatus.completed),
+    );
     return LibraryChange(
       value,
       undo: !undoableAddition
@@ -595,7 +750,7 @@ class JellyfinCatalog {
                   _states[id]?.status == WatchStatus.planToWatch &&
                   prefs.getString(key) == 'listed') {
                 await prefs.remove(key);
-                refresh();
+                changed(id, playback: false);
               }
               return Unit.value;
             }),

@@ -185,7 +185,8 @@ void main() {
       final router = container.read(routerProvider);
       router.go('/browse');
       await render();
-      expect(find.text('Genres'), findsNothing);
+      expect(find.text('Genres'), findsOneWidget);
+      expect(find.text('Mes animés'), findsWidgets);
       expect(find.text('Calendrier'), findsNothing);
       expect(find.text('Film · 90 min'), findsOneWidget);
       showSearchOverlay(tester.element(find.byType(AppShell)));

@@ -15,7 +15,7 @@ import '../library/reading.dart';
 
 final finishedReadingsProvider = FutureProvider.autoDispose
     .family<List<ContinueWatchingItem>, bool>((ref, history) {
-      ref.watch(revisionProvider);
+      ref.watch(activityProvider);
       return ref.watch(catalogRepositoryProvider).history(history);
     });
 

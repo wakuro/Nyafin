@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/di/providers.dart';
 import '../../../core/platform/viewport.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../domain/entities/anime.dart';
@@ -13,7 +12,7 @@ import '../../../shared/widgets/app_shell.dart';
 import '../../../shared/widgets/clay/clay_tappable.dart';
 import '../../../shared/widgets/media/poster_card.dart' show statusLabel;
 import '../../../shared/widgets/media/smart_image.dart';
-import '../../../shared/widgets/media/artwork_scope.dart';
+import '../../../shared/widgets/media/media_logo.dart';
 import '../../../shared/widgets/menu/context_menu.dart';
 import '../../catalog/catalog_controller.dart';
 import '../../catalog/menus/anime_menu.dart';
@@ -595,15 +594,10 @@ class _HeroContent extends ConsumerWidget {
     final text = Theme.of(context).textTheme;
     final p = context.palette;
     final state = ref.watch(animeStateProvider(card.id));
-    // Aucun appel par œuvre avec l'accueil enrichi, même sans genres.
-    final missing = card.synopsis?.trim().isNotEmpty != true;
-    final detail = missing && ref.watch(accountSessionProvider) != null
-        ? ref.watch(animeDetailProvider(card.id)).valueOrNull
-        : null;
-    final synopsis = missing ? detail?.synopsis : card.synopsis;
-    final genres = card.genres.isEmpty
-        ? detail?.genres ?? card.genres
-        : card.genres;
+    // Overview est inclus dans l'index. Une absence de résumé ne justifie
+    // pas de charger tous les épisodes à chaque rotation.
+    final synopsis = card.synopsis;
+    final genres = card.genres;
     TextStyle? foreground(TextStyle? style) => style?.copyWith(
       fontFamily: 'Inter',
       color: onBanner ? Colors.white : null,
@@ -622,35 +616,15 @@ class _HeroContent extends ConsumerWidget {
               letterSpacing: -size * .05,
             ),
     );
-    final logo = ArtworkScope.url(context, card.logoImageUrl);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Semantics(
-          header: true,
-          label: card.displayTitle,
-          excludeSemantics: true,
-          child: logo == null || logo.isEmpty
-              ? written
-              : Image.network(
-                  logo,
-                  headers: ArtworkScope.headersFor(context, logo),
-                  fit: BoxFit.contain,
-                  alignment: Alignment.centerLeft,
-                  cacheWidth: 1240,
-                  frameBuilder: (_, child, frame, sync) =>
-                      frame == null && !sync
-                      ? written
-                      : ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxWidth: compact ? width * .72 : width * .27,
-                            maxHeight: compact ? 100 : width * .1,
-                          ),
-                          child: child,
-                        ),
-                  errorBuilder: (_, _, _) => written,
-                ),
+        MediaLogo(
+          card: card,
+          fallback: written,
+          width: compact ? width * .72 : width * .27,
+          height: compact ? 100 : width * .1,
         ),
         const SizedBox(height: Space.md),
         Wrap(
@@ -716,7 +690,7 @@ class _HeroContent extends ConsumerWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _HeroButton(
-              label: 'Lire',
+              label: 'Regarder',
               icon: Icons.play_arrow_rounded,
               background: Colors.white,
               onPressed: onPlay,

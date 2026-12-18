@@ -9,7 +9,11 @@ class _CategoryPage extends ConsumerWidget {
     final phone = AppShell.isPhone(context);
     final shelf = ref.watch(shelfProvider);
     final cards = ref.watch(categoryCardsProvider(category));
-    final hero = ref.watch(categoryHeroProvider(category));
+    final hero = ref.watch(
+      phone
+          ? categoryPostersProvider(category)
+          : categoryHeroProvider(category),
+    );
     final watching = ref.watch(categoryResumeProvider(category));
     final recommendations = ref.watch(becauseWatchedProvider(category));
     final all = HomeSection(
@@ -97,13 +101,17 @@ class _CategoryPage extends ConsumerWidget {
                         ),
                         const SizedBox(width: Space.xs),
                         Expanded(
-                          child: Text(
-                            category.label,
-                            style: Theme.of(context).textTheme.headlineMedium
-                                ?.copyWith(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700,
-                                ),
+                          child: FittedBox(
+                            alignment: Alignment.centerLeft,
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              category.label,
+                              style: Theme.of(context).textTheme.headlineMedium
+                                  ?.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
                           ),
                         ),
                         IconButton.filled(

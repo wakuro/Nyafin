@@ -184,6 +184,25 @@ class SmartImage extends StatelessWidget {
   /// mieux vaut alors le plafond général qu'un chiffre inventé.
   static int? _cible(double contrainte, double densite) {
     if (!contrainte.isFinite || contrainte <= 0) return null;
-    return math.min((contrainte * densite).round(), _plafond);
+    final size = (contrainte * densite).ceil();
+    return const [
+      48,
+      64,
+      80,
+      96,
+      120,
+      150,
+      180,
+      216,
+      270,
+      342,
+      420,
+      512,
+      640,
+      780,
+      960,
+      1280,
+      _plafond,
+    ].firstWhere((width) => width >= size, orElse: () => _plafond);
   }
 }

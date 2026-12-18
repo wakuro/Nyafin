@@ -91,7 +91,13 @@ class _LibraryActionState extends ConsumerState<LibraryAction> {
       }
       if (!mounted || id != widget.animeId || current != _state?.status) return;
     }
-    await _write((id) => ref.read(setWatchStatusProvider)(id, next));
+    await _write(
+      (id) => ref.read(setWatchStatusProvider)(
+        id,
+        next,
+        resetConfirmed: current == WatchStatus.completed,
+      ),
+    );
   }
 
   Future<void> _write(LibraryWrite Function(String) submit) async {

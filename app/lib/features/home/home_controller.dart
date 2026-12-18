@@ -20,24 +20,25 @@ final homeRefreshProvider = FutureProvider<void>((ref) async {
   await ref.watch(shelfProvider.future);
 });
 final homeSectionsProvider = Provider(
-  (ref) => ref.watch(shelfProvider).whenData((s) => s.sections),
+  (ref) => ref.watch(visibleShelfProvider).whenData((s) => s.sections),
 );
 final viewingProvider = Provider(
-  (ref) => ref.watch(shelfProvider).whenData((s) => s.viewing),
+  (ref) => ref.watch(visibleShelfProvider).whenData((s) => s.viewing),
 );
 final continueWatchingProvider = FutureProvider<List<ContinueWatchingItem>>((
   ref,
 ) {
-  ref.watch(revisionProvider);
+  ref.watch(activityProvider);
   return ref.watch(catalogRepositoryProvider).resume();
 });
 final nextEpisodesProvider = FutureProvider<List<ContinueWatchingItem>>((ref) {
-  ref.watch(revisionProvider);
+  ref.watch(activityProvider);
   return ref.watch(catalogRepositoryProvider).resume(next: true);
 });
 final markEpisodeWatchedProvider = Provider((ref) {
   final repo = ref.watch(catalogRepositoryProvider);
-  return (ContinueWatchingItem item) => repo.mark([item.episodeId], true);
+  return (ContinueWatchingItem item) =>
+      repo.mark([item.episodeId], true, parentId: item.animeId);
 });
 typedef HeroTaste = ({Set<String> loved, Set<String> disliked});
 
