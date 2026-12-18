@@ -47,17 +47,45 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: subosito/flutter-action@v2.23.0
-        with:
-          flutter-version: '3.47.4'
-          channel: stable
-          cache: true
       - name: Vérifier Xcode
         timeout-minutes: 2
         run: xcodebuild -version
+      - name: Installer Flutter 3.47.4 avec reprise du téléchargement
+        timeout-minutes: 12
+        run: |
+          # Empreintes du manifeste officiel releases_macos.json.
+          case "$(uname -m)" in
+            x86_64)
+              archive=flutter_macos_3.47.4-stable.zip
+              sha=72ced0f81a5ea48f30d221699fa45378cdd1fa15426512444f32e4e1bee9db8b ;;
+            arm64)
+              archive=flutter_macos_arm64_3.47.4-stable.zip
+              sha=c6af6fa1d64946167b8637ba4c5a7bb3b8574729a1ebe931decd4924dbab7061 ;;
+            *) exit 1 ;;
+          esac
+          cd "$RUNNER_TEMP"
+          url="https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/$archive"
+          for attempt in {1..6}; do
+            if curl -fsSL --http1.1 --connect-timeout 20 --speed-limit 1024 --speed-time 45 -C - -o "$archive" "$url"; then
+              if echo "$sha  $archive" | shasum -a 256 -c -; then break; fi
+              rm -f "$archive"
+            fi
+            if [[ "$attempt" == 6 ]]; then
+              echo '::error::Échec du téléchargement ou du contrôle SHA-256 de Flutter.'
+              exit 1
+            fi
+          done
+          unzip -q "$archive"
+          rm "$archive"
+          echo "FLUTTER_ROOT=$RUNNER_TEMP/flutter" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - name: Initialiser Flutter pour macOS
         timeout-minutes: 6
-        run: flutter precache --macos
+        run: |
+          flutter precache --macos 2>&1 | tee "$RUNNER_TEMP/precache.log" || {
+            echo "::error::$(tail -n 12 "$RUNNER_TEMP/precache.log" | tr '\n' ' ')"
+            exit 1
+          }
       - name: Installer les dépendances verrouillées
         timeout-minutes: 6
         run: |
