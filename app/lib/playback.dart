@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'jellyfin.dart';
 
 Duration fromTicks(int? ticks) => Duration(microseconds: (ticks ?? 0) ~/ 10);
@@ -38,10 +40,11 @@ Uri streamUri(Uri base, String path) {
   return result;
 }
 
-const profile = {
+const _originalBitrate = 0x7fffffff;
+final profile = {
   'Name': 'Nyafin',
-  'MaxStreamingBitrate': 150000000,
-  'MaxStaticBitrate': 150000000,
+  'MaxStreamingBitrate': _originalBitrate,
+  'MaxStaticBitrate': _originalBitrate,
   'DirectPlayProfiles': [
     {
       'Type': 'Video',
@@ -55,9 +58,8 @@ const profile = {
       'Container': 'ts',
       'Protocol': 'hls',
       'Context': 'Streaming',
-      'VideoCodec': 'h264',
-      'AudioCodec': 'aac',
-      'MaxAudioChannels': '2',
+      'VideoCodec': 'h264,hevc,mpeg2video',
+      'AudioCodec': 'aac,ac3,eac3,mp3',
       'MinSegments': 1,
       'BreakOnNonKeyFrames': false,
     },
@@ -68,10 +70,65 @@ const profile = {
     {'Format': 'ass', 'Method': 'External'},
     {'Format': 'ssa', 'Method': 'External'},
     {'Format': 'subrip', 'Method': 'External'},
-    {'Format': 'pgssub', 'Method': 'Encode'},
-    {'Format': 'dvdsub', 'Method': 'Encode'},
+    for (final format in [
+      'pgssub',
+      'pgs',
+      'dvdsub',
+      'ass',
+      'ssa',
+      'subrip',
+      'srt',
+      'vtt',
+    ])
+      {'Format': format, 'Method': 'Embed'},
   ],
 };
+
+int _height(Json source) =>
+    (source['MediaStreams'] as List? ?? [])
+            .whereType<Json>()
+            .where((s) => s['Type'] == 'Video')
+            .firstOrNull?['Height']
+        as int? ??
+    0;
+
+// Préserver l'ordre de Jellyfin quand les métadonnées sont équivalentes.
+Json? _best(Iterable<Json> candidates) {
+  Json? best;
+  for (final source in candidates) {
+    if (best == null ||
+        _height(source) > _height(best) ||
+        (_height(source) == _height(best) &&
+            (source['Bitrate'] ?? 0) > (best['Bitrate'] ?? 0))) {
+      best = source;
+    }
+  }
+  return best;
+}
+
+bool _videoCopy(Json source) {
+  if (source['DirectStreamUrl'] != null) return true;
+  final query =
+      Uri.tryParse(source['TranscodingUrl'] ?? '')?.queryParameters ?? {};
+  final codec = query['VideoCodec'] ?? query['videoCodec'];
+  if (query['allowVideoStreamCopy'] == 'false') return false;
+  if (codec == 'copy' || source['SupportsDirectStream'] == true) return true;
+  // Jellyfin peut copier la vidéo en HLS tout en convertissant le son.
+  final video = (source['MediaStreams'] as List? ?? [])
+      .whereType<Json>()
+      .where((s) => s['Type'] == 'Video')
+      .firstOrNull?['Codec'];
+  final reasons = query['TranscodeReasons']?.split(',');
+  return video != null &&
+      codec?.split(',').contains(video) == true &&
+      reasons != null &&
+      reasons.every(
+        (r) =>
+            r.startsWith('Audio') ||
+            r == 'ContainerNotSupported' ||
+            r == 'DirectPlayError',
+      );
+}
 
 class Playback {
   Playback._(
@@ -84,6 +141,7 @@ class Playback {
     this.start,
     this.audio,
     this.subtitle,
+    this._alternatives,
   );
   final Jellyfin api;
   final String id, session, method;
@@ -91,15 +149,75 @@ class Playback {
   final Uri url;
   final Duration start;
   int? audio, subtitle;
+  final List<Json> _alternatives;
   List<Json> tracks(String type) => (source['MediaStreams'] as List? ?? [])
       .whereType<Json>()
       .where((s) => s['Type'] == type)
       .toList();
+
+  /// La reprise directe est un seek mpv : la négociation du fichier original
+  /// n'a pas besoin d'attendre la position renvoyée par la fiche.
+  static Future<({Json item, Playback play})> prepare(
+    Jellyfin api,
+    String id, {
+    required bool restart,
+    required FutureOr<bool> vf,
+  }) async {
+    final (item, initial, french) =
+        await (
+          api.get('Items/$id').then((v) => v as Json),
+          open(api, id, 0, subtitle: -1),
+          Future<bool>.value(vf),
+        ).wait.onError<ParallelWaitError>((failure, stack) {
+          final (a, b, c) =
+              failure.errors as (AsyncError?, AsyncError?, AsyncError?);
+          throw (a ?? b ?? c!).error;
+        });
+    final start = restart
+        ? 0
+        : (item['UserData']?['PlaybackPositionTicks'] as int? ?? 0);
+    final streams = (initial.source['MediaStreams'] as List? ?? [])
+        .whereType<Json>();
+    final choice = preferredTracks(streams, vf: french);
+    final audio = choice.audio ?? initial.audio;
+    final subtitle = choice.subtitle ?? -1;
+    if (initial.method != 'DirectPlay' &&
+        (start != 0 ||
+            audio != initial.audio ||
+            subtitle != initial.subtitle)) {
+      final play = await open(
+        api,
+        id,
+        start,
+        sourceId: initial.source['Id'],
+        audio: audio,
+        subtitle: subtitle,
+      );
+      return (item: item, play: play);
+    }
+    return (
+      item: item,
+      play: Playback._(
+        api,
+        id,
+        initial.source,
+        initial.session,
+        initial.method,
+        initial.url,
+        fromTicks(start),
+        audio,
+        subtitle,
+        initial._alternatives,
+      ),
+    );
+  }
+
   static Future<Playback> open(
     Jellyfin api,
     String id,
     int position, {
     bool transcode = false,
+    bool remux = false,
     bool automatic = false,
     int? audio,
     int? subtitle,
@@ -111,9 +229,9 @@ class Playback {
         'UserId': api.userId,
         'StartTimeTicks': position,
         'DeviceProfile': profile,
-        'MaxStreamingBitrate': transcode ? 8000000 : 150000000,
-        'EnableDirectPlay': !transcode,
-        'EnableDirectStream': false,
+        'MaxStreamingBitrate': transcode ? 120000000 : _originalBitrate,
+        'EnableDirectPlay': !transcode && !remux,
+        'EnableDirectStream': !transcode,
         'EnableTranscoding': true,
         'AllowVideoStreamCopy': !transcode,
         'AllowAudioStreamCopy': !transcode,
@@ -125,15 +243,23 @@ class Playback {
     final sources = (info['MediaSources'] as List? ?? [])
         .whereType<Json>()
         .where((s) => sourceId == null || s['Id'] == sourceId);
-    final direct = transcode
+    final originals = transcode || remux
+        ? const <Json>[]
+        : sources.where((s) => s['SupportsDirectPlay'] == true).toList();
+    final direct = _best(originals);
+    final compatible = sources.where(
+      (s) =>
+          s['TranscodingUrl'] != null ||
+          (!transcode && s['DirectStreamUrl'] != null),
+    );
+    final copy = transcode || direct != null
         ? null
-        : sources.where((s) => s['SupportsDirectPlay'] == true).firstOrNull;
-    final source =
-        direct ?? sources.where((s) => s['TranscodingUrl'] != null).firstOrNull;
+        : _best(compatible.where(_videoCopy));
+    final source = direct ?? copy ?? _best(compatible);
     if (source == null) {
       // Les indices de pistes sont propres à la version écartée.
       if (automatic && sourceId != null) {
-        return open(api, id, position, transcode: transcode);
+        return open(api, id, position, transcode: transcode, remux: remux);
       }
       throw const Failure(
         'Aucun flux compatible. Vérifiez les droits de lecture et de transcodage sur Jellyfin.',
@@ -151,20 +277,69 @@ class Playback {
                   'deviceId': api.device,
                 },
               )
-        : streamUri(api.base, source['TranscodingUrl']);
+        : streamUri(
+            api.base,
+            copy?['DirectStreamUrl'] ?? source['TranscodingUrl'],
+          );
     return Playback._(
       api,
       id,
       source,
       session,
-      direct == null ? 'Transcode' : 'DirectPlay',
+      direct != null
+          ? 'DirectPlay'
+          : copy != null
+          ? 'DirectStream'
+          : 'Transcode',
       url,
       fromTicks(position),
       audio ?? source['DefaultAudioStreamIndex'],
       subtitle ?? source['DefaultSubtitleStreamIndex'],
+      originals.where((s) => s['Id'] != source['Id']).toList(),
     );
   }
 
+  /// Un fichier annoncé compatible par Jellyfin peut échouer dans mpv.
+  /// Les indices de pistes sont propres à chaque fichier de la même œuvre.
+  Future<Playback> fallback(Duration position, {required bool vf}) async {
+    if (method == 'Transcode') {
+      throw const Failure('Impossible de décoder la vidéo.');
+    }
+    final remaining = [..._alternatives];
+    while (remaining.isNotEmpty) {
+      final next = _best(remaining)!;
+      remaining.removeWhere((s) => s['Id'] == next['Id']);
+      final choice = preferredTracks(
+        (next['MediaStreams'] as List? ?? []).whereType<Json>(),
+        vf: vf,
+      );
+      final play = await open(
+        api,
+        id,
+        ticks(position),
+        sourceId: next['Id'],
+        audio: choice.audio,
+        subtitle: choice.subtitle ?? -1,
+      );
+      if (play.method != 'DirectPlay' && remaining.isNotEmpty) continue;
+      play._alternatives.addAll(remaining);
+      return play;
+    }
+    return open(
+      api,
+      id,
+      ticks(position),
+      sourceId: source['Id'],
+      remux: method == 'DirectPlay',
+      transcode: method == 'DirectStream',
+      audio: audio,
+      subtitle: subtitle,
+    );
+  }
+
+  // Les changements de piste HLS et les replis changent de PlaySessionId.
+  // Ordonner les rapports du même client sans bloquer le démarrage de mpv.
+  static final _reports = Expando<Future<void>>();
   Future<void> _pending = Future.value();
   bool _ended = false;
   Future<void> report(String event, Duration position, bool paused) {
@@ -181,13 +356,15 @@ class Playback {
       if (audio != null) 'AudioStreamIndex': audio,
       if (subtitle != null) 'SubtitleStreamIndex': subtitle,
     };
-    final sent = _pending.then<void>((_) async {
+    final previous = _reports[api] ?? _pending;
+    final sent = previous.then<void>((_) async {
       await api.post(
         event == 'Playing' ? 'Sessions/Playing' : 'Sessions/Playing/$event',
         data: body,
       );
     });
     _pending = sent.catchError((_) {});
+    _reports[api] = _pending;
     return sent;
   }
 }

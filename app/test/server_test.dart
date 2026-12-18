@@ -7,6 +7,7 @@ import 'package:nyafin/playback.dart';
 import 'package:nyafin/data/jellyfin_catalog.dart';
 import 'package:nyafin/domain/entities/anime.dart';
 import 'package:nyafin/features/player/playback_next.dart';
+import 'package:nyafin/features/player/open_media.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -99,15 +100,16 @@ void main() {
       );
       addTearDown(player.dispose);
       await (player.platform as NativePlayer).setProperty('ao', 'null');
-      for (final transcode in [false, true]) {
+      for (final method in ['DirectPlay', 'DirectStream', 'Transcode']) {
         final play = await Playback.open(
           api,
           id,
           300000000,
-          transcode: transcode,
+          transcode: method == 'Transcode',
+          remux: method == 'DirectStream',
           sourceId: version,
         );
-        expect(play.method, transcode ? 'Transcode' : 'DirectPlay');
+        expect(play.method, method);
         expect(play.tracks('Audio'), isNotEmpty);
         expect(play.tracks('Subtitle'), isNotEmpty);
         final sub = play.tracks('Subtitle').first;
@@ -118,13 +120,7 @@ void main() {
         final ready = player.stream.position.firstWhere(
           (p) => p.inMilliseconds > 30000,
         );
-        await player.open(
-          Media(
-            play.url.toString(),
-            httpHeaders: api.headers,
-            start: play.start,
-          ),
-        );
+        await openMedia(player, play, firstLoad: method == 'DirectPlay');
         await play.report('Playing', play.start, false);
         await player.setSubtitleTrack(SubtitleTrack.data(text));
         final pos = await ready.timeout(const Duration(seconds: 25));
@@ -141,6 +137,6 @@ void main() {
       }
     },
     skip: env['JF_TEST_URL'] == null,
-    timeout: const Timeout(Duration(seconds: 90)),
+    timeout: const Timeout(Duration(minutes: 3)),
   );
 }

@@ -67,13 +67,6 @@ List<ContextMenuEntry> buildEpisodeMenu(
       onTap: () =>
           context.push('/player/${episode.id}?animeId=$animeId&restart=1'),
     ),
-    ContextMenuItem(
-      label: 'Choisir la version…',
-      icon: Icons.swap_horiz_rounded,
-      trailing: episode.sourceCount > 0 ? '${episode.sourceCount}' : null,
-      onTap: () =>
-          context.push('/player/${episode.id}?animeId=$animeId&sources=1'),
-    ),
     const ContextMenuDivider(),
     ContextMenuItem(
       label: 'Vu',

@@ -12,9 +12,10 @@ class _BrowseHeader extends StatelessWidget {
   final String? filter;
   final _Select select;
 
-  static const _formats = {null: 'Tout', 'series': 'Séries', 'movies': 'Films'};
-
-  void _format(String? value) => select(value);
+  static final _formats = {
+    null: 'Tout',
+    for (final c in MediaCategory.values) c.name: c.label,
+  };
 
   void _filters(BuildContext context) {
     showModalBottomSheet<void>(
@@ -42,7 +43,7 @@ class _BrowseHeader extends StatelessWidget {
                   option(
                     format.value,
                     filter == format.key,
-                    () => _format(format.key),
+                    () => select(format.key),
                   ),
               ],
             ),
@@ -86,7 +87,7 @@ class _BrowseHeader extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PhoneCatalogHeading(
-            'Explorer',
+            'Collection',
             icon: Icons.tune_rounded,
             tooltip: 'Filtres',
             onPressed: () => _filters(context),
@@ -126,11 +127,14 @@ class _BrowseHeader extends StatelessWidget {
             spacing: Space.xs,
             children: [
               for (final format in _formats.entries)
-                chip(
-                  format.value,
-                  filter == format.key,
-                  () => _format(format.key),
-                ),
+                chip(format.value, filter == format.key, () {
+                  final category = MediaCategory.fromKey(format.key);
+                  if (category == null) {
+                    select(null);
+                  } else {
+                    AppShell.openCategory(context, category);
+                  }
+                }),
             ],
           ),
           const SizedBox(height: 10),
@@ -147,14 +151,12 @@ class _Discovery extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final movies = cards.where((c) => c.isMovie).toList();
-    final series = cards.where((c) => !c.isMovie).toList();
     final featured = cards.where(_illustrated).firstOrNull;
     final rows = [
-      if (movies.isNotEmpty)
-        _BrowseRow('Films', movies, () => select('movies')),
-      if (series.isNotEmpty)
-        _BrowseRow('Séries', series, () => select('series')),
+      for (final category in MediaCategory.values)
+        if (cards.where((c) => c.category == category).toList() case final group
+            when group.isNotEmpty)
+          _BrowseRow(category.label, group, () => select(category.name)),
     ];
     return SliverMainAxisGroup(
       slivers: [

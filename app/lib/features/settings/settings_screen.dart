@@ -153,7 +153,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _Link(
         icon: Icons.play_circle_outline_rounded,
         title: 'Lecture',
-        detail: 'Langues, qualité vidéo et économie de données',
+        detail: 'Langue préférée : VF ou VOSTFR',
         onTap: _playback,
       ),
       _Link(

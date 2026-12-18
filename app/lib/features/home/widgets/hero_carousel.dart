@@ -14,10 +14,14 @@ import '../../../shared/widgets/clay/clay_tappable.dart';
 import '../../../shared/widgets/media/poster_card.dart' show statusLabel;
 import '../../../shared/widgets/media/smart_image.dart';
 import '../../../shared/widgets/media/artwork_scope.dart';
+import '../../../shared/widgets/menu/context_menu.dart';
 import '../../catalog/catalog_controller.dart';
+import '../../catalog/menus/anime_menu.dart';
 import '../../catalog/widgets/library_action.dart';
+import '../home_controller.dart';
 
 part 'poster_gallery.dart';
+part 'immersive_hero.dart';
 
 class HeroCarousel extends StatefulWidget {
   const HeroCarousel({
@@ -28,6 +32,7 @@ class HeroCarousel extends StatefulWidget {
     this.interval = Motion.carousel,
     this.onPosterError,
     this.onSelected,
+    this.immersive = false,
   });
 
   final List<AnimeCard> items;
@@ -35,6 +40,7 @@ class HeroCarousel extends StatefulWidget {
   final ValueChanged<AnimeCard> onPlay;
   final ValueChanged<String>? onPosterError;
   final ValueChanged<String>? onSelected;
+  final bool immersive;
 
   /// Un intervalle nul laisse les flèches et le sélecteur manuels actifs.
   final Duration? interval;
@@ -177,7 +183,7 @@ class _HeroCarouselState extends State<HeroCarousel>
             _hovered = false;
             _schedule();
           },
-          child: AppShell.isPhone(context)
+          child: widget.immersive || AppShell.isPhone(context)
               ? Listener(
                   onPointerDown: (event) {
                     _touches.add(event.pointer);
@@ -185,15 +191,23 @@ class _HeroCarouselState extends State<HeroCarousel>
                   },
                   onPointerUp: _release,
                   onPointerCancel: _release,
-                  child: _PosterGallery(
-                    items: widget.items,
-                    index: _index,
-                    reduceMotion: _reduceMotion,
-                    onSelect: _select,
-                    onPlay: () => widget.onPlay(card),
-                    onOpen: () => widget.onOpen(card),
-                    onError: widget.onPosterError,
-                  ),
+                  child: widget.immersive
+                      ? _ImmersiveHero(
+                          items: widget.items,
+                          index: _index,
+                          onSelect: _select,
+                          onPlay: () => widget.onPlay(card),
+                          onOpen: () => widget.onOpen(card),
+                        )
+                      : _PosterGallery(
+                          items: widget.items,
+                          index: _index,
+                          reduceMotion: _reduceMotion,
+                          onSelect: _select,
+                          onPlay: () => widget.onPlay(card),
+                          onOpen: () => widget.onOpen(card),
+                          onError: widget.onPosterError,
+                        ),
                 )
               : _HeroFrame(
                   card: card,

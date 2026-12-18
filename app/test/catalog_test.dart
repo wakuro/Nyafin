@@ -140,20 +140,21 @@ void main() {
   test('Les réglages de lecture sont isolés par serveur et compte', () async {
     final first = LocalSettingsRepository('serveur1#lea');
     final second = LocalSettingsRepository('serveur2#lea');
-    await first.updatePlaybackPreferences(
-      preferredLangs: ['vf'],
-      preferredResolutions: ['720p'],
-    );
-    await first.updatePlaybackPreferences(dataSaver: true);
+    final otherUser = LocalSettingsRepository('serveur1#noe');
+    await first.updatePlaybackPreferences(preferredLangs: ['vf']);
     final saved = (await LocalSettingsRepository(
       'serveur1#lea',
     ).getPreferences()).valueOrNull!;
-    expect(saved.dataSaver, true);
     expect(saved.preferredLangs, ['vf']);
-    expect(saved.preferredResolutions, ['720p']);
-    expect((await second.getPreferences()).valueOrNull!.dataSaver, false);
+    for (final profile in [second, otherUser]) {
+      expect((await profile.getPreferences()).valueOrNull!.preferredLangs, [
+        'vostfr',
+      ]);
+    }
     await first.resetPreferences();
-    expect((await first.getPreferences()).valueOrNull!.dataSaver, false);
+    expect((await first.getPreferences()).valueOrNull!.preferredLangs, [
+      'vostfr',
+    ]);
   });
   for (final size in [const Size(360, 720), const Size(1360, 820)]) {
     testWidgets('Bibliothèque mixte, détail et favori ($size)', (tester) async {

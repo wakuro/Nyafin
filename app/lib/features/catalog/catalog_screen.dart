@@ -33,10 +33,7 @@ part 'film_details.dart';
 part 'portrait_header.dart';
 part 'episode_rail.dart';
 
-/// La fiche d'une œuvre. **Un écran, pas deux.**
-///
-/// La fiche compacte ne transporte que le nombre de sources par épisode.
-/// Le lecteur demande les variantes au moment du choix.
+/// La fiche d'un film ou d'une série.
 class CatalogScreen extends ConsumerStatefulWidget {
   const CatalogScreen({
     super.key,
@@ -97,7 +94,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       title: detail == null ? 'Fiche indisponible' : 'Fiche hors ligne',
       message: detail == null
           ? 'Impossible de charger les informations de ce titre.'
-          : 'Dernière version enregistrée sur cet appareil.',
+          : 'Dernière fiche enregistrée sur cet appareil.',
       icon: Icons.cloud_off_rounded,
       action: 'Réessayer',
       onAction: _retry,
@@ -153,7 +150,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
 
     final overallResume = _nextEpisode(allEpisodes, progress);
     final isMovie = isMovieKind(detail?.kind ?? cached?.kind ?? '');
-    final related = fresh != null && !widget.autoplay
+    final related = isMovie && fresh != null && !widget.autoplay
         ? ref.watch(relatedProvider(widget.animeId)).valueOrNull ??
               const <AnimeCard>[]
         : const <AnimeCard>[];
@@ -202,10 +199,6 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
     final resume = _range != null || (portrait && _season != null)
         ? _nextEpisode(episodes, progress)
         : overallResume;
-    final prepare =
-        detail != null &&
-        !widget.autoplay &&
-        ModalRoute.isCurrentOf(context) != false;
     if (widget.autoplay &&
         !_playRequested &&
         resume != null &&
@@ -225,7 +218,6 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       portrait: portrait,
       continuous: ranges.isNotEmpty,
       film: isMovie,
-      prepare: prepare,
       animeId: widget.animeId,
       // Le francais d'abord, comme partout ailleurs ; le titre
       // secondaire garde le romaji, qui reste le nom sous lequel on
@@ -253,18 +245,13 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
         animeId: widget.animeId,
         // « Marquer vu jusqu'ici » s'applique à la plage affichée.
         siblings: episodes,
-        child: Consumer(
-          builder: (context, ref, _) {
-            final player = '/player/${episode.id}?animeId=${widget.animeId}';
-            return EpisodeTile(
-              inRail: rail,
-              episode: episode,
-              progress: progress[episode.id],
-              tone: tone,
-              onPlay: () => context.push(player),
-              onChangeSource: () => context.push('$player&sources=1'),
-            );
-          },
+        child: EpisodeTile(
+          inRail: rail,
+          episode: episode,
+          progress: progress[episode.id],
+          tone: tone,
+          onPlay: () =>
+              context.push('/player/${episode.id}?animeId=${widget.animeId}'),
         ),
       );
     }
@@ -293,7 +280,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       slivers: [
         SliverToBoxAdapter(child: header),
         if (!portrait && links.isNotEmpty)
-          SliverToBoxAdapter(child: _RelatedTitles(links, film: isMovie)),
+          SliverToBoxAdapter(child: _RelatedTitles(links)),
         if (failed && allEpisodes.isEmpty)
           SliverToBoxAdapter(child: retry)
         else if (detail != null && allEpisodes.isEmpty)
@@ -435,7 +422,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
         if (failed && allEpisodes.isNotEmpty) SliverToBoxAdapter(child: retry),
         if (portrait) SliverToBoxAdapter(child: header.additionalInfo(context)),
         if (portrait && links.isNotEmpty)
-          SliverToBoxAdapter(child: _RelatedTitles(links, film: isMovie)),
+          SliverToBoxAdapter(child: _RelatedTitles(links)),
         if (isMovie && detail != null && !widget.autoplay)
           SliverToBoxAdapter(child: _SimilarFilms(detail, links)),
         SliverToBoxAdapter(
@@ -663,12 +650,11 @@ class _SeasonSelector extends StatelessWidget {
   }
 }
 
-class _Header extends ConsumerWidget {
+class _Header extends StatelessWidget {
   const _Header({
     required this.portrait,
     required this.continuous,
     required this.film,
-    required this.prepare,
     required this.animeId,
     required this.title,
     required this.secondaryTitle,
@@ -691,7 +677,6 @@ class _Header extends ConsumerWidget {
   final Color tone;
   final bool continuous;
   final bool film;
-  final bool prepare;
   final Anime? detail;
   final AnimeCard? fallbackCard;
   final UserAnimeState? state;
@@ -719,7 +704,7 @@ class _Header extends ConsumerWidget {
   );
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final logo = ArtworkScope.url(
       context,
       detail?.logoImageUrl ?? fallbackCard?.logoImageUrl,
@@ -816,8 +801,6 @@ class _Header extends ConsumerWidget {
         ],
         const SizedBox(height: Space.lg),
         actions,
-        if (film && prepare && resume != null && detail != null)
-          _FilmVersions(detail!, resume!),
         if (tagline != null &&
             tagline.isNotEmpty &&
             (!film || tagline != synopsis?.trim())) ...[
@@ -1235,16 +1218,6 @@ class _Actions extends StatelessWidget {
               ? null
               : () => context.push('/player/${resume!.id}?animeId=$animeId'),
         ),
-        if (film && resume != null)
-          ClayButton(
-            label: 'Choisir la version',
-            expand: stackPlayback,
-            icon: Icons.tune_rounded,
-            wrapLabel: true,
-            onPressed: () => context.push(
-              '/player/${resume!.id}?animeId=$animeId&sources=1',
-            ),
-          ),
         LibraryAction(animeId: animeId, state: state),
         if ((state?.totalWatchTimeSeconds ?? 0) > 0)
           Padding(

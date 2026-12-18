@@ -93,6 +93,126 @@ class _Rotation {
 
 const discoveryLimit = 20;
 
+final categoryCardsProvider = Provider.autoDispose.family((
+  ref,
+  MediaCategory category,
+) {
+  final shelf = ref.watch(shelfProvider).valueOrNull;
+  return shelf?.cards.values.where((c) => c.category == category).toList() ??
+      const <AnimeCard>[];
+});
+
+final categoryResumeProvider = Provider.autoDispose.family((
+  ref,
+  MediaCategory category,
+) {
+  final cards = ref.watch(shelfProvider).valueOrNull?.cards;
+  final watching = ref.watch(continueWatchingProvider).valueOrNull ?? const [];
+  return distinctSeries(
+    watching.where((e) => cards?[e.animeId]?.category == category),
+    (e) => e.animeId,
+  );
+});
+
+final categoryHeroProvider = Provider.autoDispose.family((
+  ref,
+  MediaCategory category,
+) {
+  final cards = ref.watch(categoryCardsProvider(category));
+  final taste = ref.watch(heroTasteProvider);
+  if (taste == null) return const <AnimeCard>[];
+  final watching = ref.watch(categoryResumeProvider(category));
+  final eligible = cards.where((c) => !taste.disliked.contains(c.id));
+  final byId = {for (final c in eligible) c.id: c};
+  final ranked = seriesCards([
+    for (final item in watching) ?byId[item.animeId],
+    ...eligible.where((c) => taste.loved.contains(c.id)),
+    ...eligible,
+  ]);
+  // Les fiches sans visuel restent accessibles même sur un petit serveur.
+  return ranked
+      .where((c) => c.bannerImageUrl != null)
+      .followedBy(
+        ranked.where(
+          (c) => c.bannerImageUrl == null && c.coverImageUrl != null,
+        ),
+      )
+      .followedBy(
+        ranked.where(
+          (c) => c.bannerImageUrl == null && c.coverImageUrl == null,
+        ),
+      )
+      .take(5)
+      .toList();
+});
+
+/// Une seule requête Similar par référence, partagée avec la fiche. Les
+/// résultats sont recoupés avec les bibliothèques visibles du compte actif.
+final becauseWatchedProvider = Provider.autoDispose
+    .family<HomeSection?, MediaCategory?>((ref, category) {
+      final history =
+          ref.watch(finishedReadingsProvider(false)).valueOrNull ?? const [];
+      final shelf = ref.watch(shelfProvider).valueOrNull;
+      final taste = ref.watch(heroTasteProvider);
+      final watching = ref.watch(continueWatchingProvider);
+      if (shelf == null ||
+          taste == null ||
+          (watching.isLoading && !watching.hasValue)) {
+        return null;
+      }
+      bool matches(AnimeCard c) => category == null || c.category == category;
+      final seen = <String>{for (final e in history) e.animeId};
+      final completed =
+          shelf.states.values
+              .where((s) => s.status == WatchStatus.completed)
+              .toList()
+            ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      seen.addAll(completed.map((s) => s.animeId));
+      final seed = seen
+          .map((id) => shelf.cards[id])
+          .whereType<AnimeCard>()
+          .where((c) => matches(c) && !taste.disliked.contains(c.id))
+          .firstOrNull;
+      if (seed == null) return null;
+      final excluded = {
+        ...seen,
+        ...taste.disliked,
+        ...taste.loved,
+        for (final item
+            in watching.valueOrNull ?? const <ContinueWatchingItem>[])
+          item.animeId,
+        for (final state in shelf.states.values)
+          if (state.status != WatchStatus.planToWatch) state.animeId,
+      };
+      final similar = ref.watch(relatedProvider(seed.id));
+      final items = <AnimeCard>[];
+      for (final result in similar.valueOrNull ?? const <AnimeCard>[]) {
+        final card = shelf.cards[result.id];
+        if (card != null && matches(card) && excluded.add(card.id)) {
+          items.add(card);
+        }
+      }
+      if (items.isEmpty && !similar.isLoading) {
+        final genres = genreKeys(seed.genres);
+        if (genres.isNotEmpty) {
+          for (final card in shelf.cards.values) {
+            if (matches(card) &&
+                !excluded.contains(card.id) &&
+                genreKeys(card.genres).any(genres.contains)) {
+              items.add(card);
+              if (items.length == discoveryLimit) break;
+            }
+          }
+        }
+      }
+      if (items.isEmpty) return null;
+      return HomeSection(
+        key: '${category?.name ?? 'home'}_because',
+        title: 'Parce que vous avez vu ${seed.displayTitle}',
+        items: items,
+      );
+    });
+
 HomeSection _forYou(Ref ref, {required bool phone}) {
   const empty = HomeSection(key: galleryDiscoveries, title: 'Pour toi');
   final visit = ref.watch(_visitProvider);

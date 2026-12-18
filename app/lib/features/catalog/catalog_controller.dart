@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/di/providers.dart';
 import '../../core/result.dart';
 import '../../domain/entities/anime.dart';
-import '../../domain/entities/episode.dart';
 import '../../domain/entities/user_anime_state.dart';
 import '../../domain/repositories/sync_repository.dart';
 
@@ -19,10 +18,6 @@ final cachedCardProvider = Provider.autoDispose.family(
 );
 final relatedProvider = FutureProvider.autoDispose.family(
   (ref, String id) => ref.watch(catalogRepositoryProvider).related(id),
-);
-final filmVersionsProvider = Provider.autoDispose.family(
-  (ref, (Anime, Episode) key) =>
-      AsyncData(ref.watch(catalogRepositoryProvider).versions(key.$1.id)),
 );
 final animeStateProvider = Provider.autoDispose.family(
   (ref, String id) => ref.watch(shelfProvider).whenData((s) => s.states[id]),

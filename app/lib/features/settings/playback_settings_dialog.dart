@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -18,25 +17,15 @@ class PlaybackSettingsDialog extends ConsumerStatefulWidget {
 
 class _PlaybackSettingsDialogState
     extends ConsumerState<PlaybackSettingsDialog> {
-  Preferences? _original;
+  String? _original;
   late final SettingsRepository _repository;
   late final PlaybackCache _cache;
   int _revision = 0;
-  List<String> _langs = [];
-  List<String> _resolutions = [];
-  bool _dataSaver = false;
+  String? _language;
   bool _busy = false;
-  bool _conflict = false;
   String? _error;
 
-  bool get _langsChanged =>
-      Preferences.preferredVersion(_original!.preferredLangs) != _langs.first;
-  bool get _resolutionsChanged =>
-      !listEquals(_original!.preferredResolutions, _resolutions);
-  bool get _saverChanged => _original!.dataSaver != _dataSaver;
-  bool get _dirty =>
-      _original != null &&
-      (_langsChanged || _resolutionsChanged || _saverChanged);
+  bool get _dirty => _original != null && _original != _language;
 
   // Le brouillon appartient au profil qui a ouvert le dialogue. Ne pas le
   // réutiliser si le fournisseur est remplacé pendant une requête.
@@ -59,17 +48,13 @@ class _PlaybackSettingsDialogState
   }
 
   void _apply(Preferences prefs) {
-    _original = prefs;
-    _langs = [Preferences.preferredVersion(prefs.preferredLangs)];
-    _resolutions = prefs.preferredResolutions;
-    _dataSaver = prefs.dataSaver;
-    _conflict = false;
+    _original = _language = Preferences.preferredVersion(prefs.preferredLangs);
   }
 
   Future<void> _load() async {
     if (_busy) return;
     final revision = ++_revision;
-    final background = _original != null && !_conflict;
+    final background = _original != null;
     setState(() {
       _busy = !background;
       _error = null;
@@ -88,51 +73,15 @@ class _PlaybackSettingsDialogState
   }
 
   Future<void> _save() async {
-    if (_busy || !_dirty || _conflict || !_sameAccount()) return;
+    if (_busy || !_dirty || !_sameAccount()) return;
     _revision++;
-    final original = _original!;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final result = await _repository.getPreferences();
-      if (!_sameAccount()) return;
-      final current = result.valueOrNull;
-      if (current == null) {
-        setState(() => _error = result.errorOrNull!.message);
-        return;
-      }
-      // La relecture de contrôle remplace toute lecture lancée avant l'édition.
-      _cache.saved(current);
-      bool conflicts(
-        bool changed,
-        List<String> before,
-        List<String> now,
-        List<String> desired,
-      ) => changed && !listEquals(before, now) && !listEquals(now, desired);
-      if (conflicts(
-            _langsChanged,
-            [Preferences.preferredVersion(original.preferredLangs)],
-            [Preferences.preferredVersion(current.preferredLangs)],
-            _langs,
-          ) ||
-          conflicts(
-            _resolutionsChanged,
-            original.preferredResolutions,
-            current.preferredResolutions,
-            _resolutions,
-          )) {
-        setState(() {
-          _conflict = true;
-          _error = 'Ces préférences ont changé. Rechargez-les avant de modifier votre choix.';
-        });
-        return;
-      }
       final saved = await _repository.updatePlaybackPreferences(
-        preferredLangs: _langsChanged ? _langs : null,
-        preferredResolutions: _resolutionsChanged ? _resolutions : null,
-        dataSaver: _saverChanged ? _dataSaver : null,
+        preferredLangs: [_language!],
       );
       if (!mounted || !_sameAccount()) return;
       if (saved.isOk) {
@@ -170,45 +119,6 @@ class _PlaybackSettingsDialogState
     Navigator.pop(context);
   }
 
-  Widget _choices(
-    String title,
-    List<String> options,
-    List<String> selected,
-    ValueChanged<List<String>> change,
-  ) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(title, style: Theme.of(context).textTheme.titleSmall),
-      Wrap(
-        spacing: Space.xs,
-        children: [
-          for (final item in {...options, ...selected})
-            FilterChip(
-              label: Text(item),
-              selected: selected.contains(item),
-              onSelected: _busy || _conflict
-                  ? null
-                  : (checked) {
-                      setState(() {
-                        if (!checked && selected.length == 1) {
-                          _error =
-                              'Gardez au moins une option dans « $title ».';
-                          return;
-                        }
-                        _error = null;
-                        change(
-                          checked
-                              ? [...selected, item]
-                              : ([...selected]..remove(item)),
-                        );
-                      });
-                    },
-            ),
-        ],
-      ),
-    ],
-  );
-
   @override
   Widget build(BuildContext context) => PopScope<bool>(
     canPop: !_dirty && (!_busy || _original == null),
@@ -225,56 +135,35 @@ class _PlaybackSettingsDialogState
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Ces préférences s’appliquent à ce profil sur cet appareil uniquement.',
+              'Ce choix s’applique à ce profil sur cet appareil uniquement.',
             ),
             const SizedBox(height: Space.md),
             if (_original != null) ...[
               Text(
-                'Version préférée',
+                'Langue préférée',
                 style: Theme.of(context).textTheme.titleSmall,
               ),
               Wrap(
                 spacing: Space.xs,
                 children: [
-                  for (final version in ['vostfr', 'vf'])
+                  for (final language in ['vostfr', 'vf'])
                     ChoiceChip(
-                      label: Text(version.toUpperCase()),
-                      selected: _langs.first == version,
-                      onSelected: _busy || _conflict
+                      label: Text(language.toUpperCase()),
+                      selected: _language == language,
+                      onSelected: _busy
                           ? null
                           : (_) => setState(() {
-                              _langs = [version];
+                              _language = language;
                               _error = null;
                             }),
                     ),
                 ],
               ),
               Text(
-                _langs.first == 'vf'
+                _language == 'vf'
                     ? 'Sinon, VOSTFR (audio original sous-titré en français).'
                     : 'Sinon, VF (audio français).',
                 style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: Space.md),
-              _choices(
-                'Qualités vidéo',
-                const ['2160p', '1080p', '720p', '480p'],
-                _resolutions,
-                (value) => _resolutions = value,
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Économie de données'),
-                subtitle: const Text(
-                  'Limiter le débit avec le transcodage Jellyfin.',
-                ),
-                value: _dataSaver,
-                onChanged: _busy || _conflict
-                    ? null
-                    : (value) => setState(() {
-                        _dataSaver = value;
-                        _error = null;
-                      }),
               ),
             ],
             if (_busy)
@@ -291,13 +180,8 @@ class _PlaybackSettingsDialogState
                   style: TextStyle(color: context.palette.danger),
                 ),
               ),
-            if (!_busy && (_original == null || _conflict))
-              TextButton(
-                onPressed: _load,
-                child: Text(
-                  _conflict ? 'Recharger les préférences' : 'Réessayer',
-                ),
-              ),
+            if (!_busy && _original == null)
+              TextButton(onPressed: _load, child: const Text('Réessayer')),
           ],
         ),
       ),
@@ -308,7 +192,7 @@ class _PlaybackSettingsDialogState
         ),
         if (_original != null)
           FilledButton(
-            onPressed: _dirty && !_busy && !_conflict ? _save : null,
+            onPressed: _dirty && !_busy ? _save : null,
             child: Text(_busy ? 'Enregistrement…' : 'Enregistrer'),
           ),
       ],

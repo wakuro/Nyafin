@@ -55,7 +55,7 @@ class AdvancedSettingsScreen extends StatelessWidget {
                 Text('Lecture', style: theme.headlineSmall),
                 const SizedBox(height: Space.xs),
                 Text(
-                  'Rétablissez les réglages de lecture par défaut sur cet appareil. Votre progression sera conservée.',
+                  'Rétablissez la langue de lecture par défaut sur cet appareil. Votre progression sera conservée.',
                   style: theme.bodyMedium,
                 ),
                 const SizedBox(height: Space.md),
@@ -90,7 +90,7 @@ class _ResetPreferencesButtonState
         insetPadding: const EdgeInsets.all(Space.md),
         title: const Text('Réinitialiser les préférences de lecture ?'),
         content: const Text(
-          'Les réglages de langue, qualité et économie de données de ce profil reprendront leurs valeurs par défaut sur cet appareil.',
+          'La VOSTFR redeviendra la langue de lecture préférée de ce profil sur cet appareil.',
         ),
         actions: [
           TextButton(

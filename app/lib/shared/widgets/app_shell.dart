@@ -10,6 +10,8 @@ import 'package:go_router/go_router.dart';
 import '../../core/di/providers.dart';
 import '../../core/platform/viewport.dart';
 import '../../core/theme/app_theme.dart';
+import '../../domain/entities/anime.dart';
+import '../../domain/repositories/catalog_repository.dart';
 import '../../features/search/browse_index.dart';
 import '../../features/search/search_overlay.dart';
 import '../../features/settings/playback_cache.dart';
@@ -54,6 +56,13 @@ class NavCategory {
     this.icon = Icons.menu_rounded,
   });
 
+  NavCategory.media(MediaCategory media)
+    : this(
+        media.label,
+        '/home/category/${media.name}',
+        icon: Icons.movie_outlined,
+      );
+
   final String label;
   final String location;
   final String? shortLabel;
@@ -67,6 +76,7 @@ class NavCategory {
   bool isActive(String location) {
     final path = Uri.parse(location).path;
     return path == Uri.parse(this.location).path ||
+        path.startsWith('${this.location}_') ||
         (matchPrefix != null &&
             (path == matchPrefix || path.startsWith('$matchPrefix/')));
   }
@@ -77,21 +87,26 @@ class NavCategory {
 /// Sept au maximum. Au-delà, la barre devient un menu et l'utilisateur ne
 /// mémorise plus où sont les choses — ce qui annule l'intérêt d'une
 /// navigation permanente en haut d'écran.
-const navCategories = <NavCategory>[
-  NavCategory(
+final navCategories = <NavCategory>[
+  const NavCategory(
     'Accueil',
     '/home',
     matchPrefix: '/catalog',
     icon: Icons.home_outlined,
   ),
-  NavCategory('Explorer', '/browse', icon: Icons.explore_outlined),
-  NavCategory(
+  for (final media in MediaCategory.values) NavCategory.media(media),
+  const NavCategory('Collection', '/browse', icon: Icons.grid_view_rounded),
+  const NavCategory(
     'Ma bibliothèque',
     '/library',
     shortLabel: 'Bibliothèque',
     icon: Icons.local_library_outlined,
   ),
 ];
+
+MediaCategory? _categoryAt(String path) => path.startsWith('/home/category/')
+    ? MediaCategory.fromKey(path.split('/').last.split('_').first)
+    : null;
 
 /// Coquille bureau : barre de navigation flottante au-dessus du contenu.
 ///
@@ -112,9 +127,24 @@ class AppShell extends ConsumerStatefulWidget {
   static bool isPhone(BuildContext context) =>
       isPhoneSize(MediaQuery.sizeOf(context));
 
+  static void openCategory(BuildContext context, MediaCategory category) {
+    final section = HomeSection(key: category.name, title: category.label);
+    final path = '/home/category/${category.name}';
+    if (isPhone(context)) {
+      context.push(path, extra: section);
+    } else {
+      context.go(path, extra: section);
+    }
+  }
+
   /// Sur téléphone, réutiliser une destination déjà ouverte (avec ses filtres
   /// et sa position) évite d'empiler indéfiniment les allers-retours.
   static void navigate(BuildContext context, String path) {
+    final category = _categoryAt(path);
+    if (category != null) {
+      openCategory(context, category);
+      return;
+    }
     final router = GoRouter.of(context);
     if (!isPhone(context)) {
       router.go(path);
@@ -178,6 +208,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     final location = GoRouterState.of(context).uri.toString();
     final phone = AppShell.isPhone(context);
     final path = Uri.parse(location).path;
+    final category = _categoryAt(path);
+    final immersive = category != null && path.endsWith('/${category.name}');
     final gallery = phone && path == '/home';
     final detail =
         phone &&
@@ -185,7 +217,9 @@ class _AppShellState extends ConsumerState<AppShell> {
         MediaQuery.orientationOf(context) == Orientation.portrait;
     final ownHeader =
         detail ||
-        phone && const {'/browse', '/library', '/profile'}.contains(path);
+        phone &&
+            (immersive ||
+                const {'/browse', '/library', '/profile'}.contains(path));
     final p = context.palette;
 
     final shell = CallbackShortcuts(
@@ -226,7 +260,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           backgroundColor: context.palette.canvas,
           bottomNavigationBar:
               phone && !detail && MediaQuery.viewInsetsOf(context).bottom == 0
-              ? _PhoneTabs(location: location)
+              ? _PhoneTabs(location: category == null ? location : '/browse')
               : null,
           body: AnnotatedRegion<SystemUiOverlayStyle>(
             value: p.isDark
@@ -280,7 +314,13 @@ class _AppShellState extends ConsumerState<AppShell> {
       canPop: !phone || path == '/home',
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !context.canPop()) {
-          context.go(path.startsWith('/settings/') ? '/settings' : '/home');
+          context.go(
+            category != null
+                ? '/browse'
+                : path.startsWith('/settings/')
+                ? '/settings'
+                : '/home',
+          );
         }
       },
       // Les reconnaisseurs descendants (galerie, rails, bord iOS) ont la
@@ -386,7 +426,7 @@ class _PhoneTabs extends StatelessWidget {
       matchPrefix: '/catalog',
       icon: Icons.home_outlined,
     ),
-    NavCategory('Explorer', '/browse', icon: Icons.explore_outlined),
+    NavCategory('Collection', '/browse', icon: Icons.grid_view_rounded),
     NavCategory(
       'Ma bibliothèque',
       '/library',
@@ -486,6 +526,11 @@ class _NavBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.palette;
     final width = MediaQuery.sizeOf(context).width;
+    final immersive =
+        p.isDark &&
+        !condensed &&
+        MediaCategory.fromKey(Uri.parse(location).pathSegments.lastOrNull) !=
+            null;
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final wide = width >= 1024 && scale <= 1.5;
     final spare = width - _tabsWidth(context);
@@ -533,7 +578,7 @@ class _NavBar extends ConsumerWidget {
     return ClipRect(
       // Garder le même sous-arbre préserve le focus au défilement.
       child: BackdropFilter(
-        enabled: !condensed,
+        enabled: !condensed && !immersive,
         filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
         child: AnimatedContainer(
           duration: MediaQuery.disableAnimationsOf(context)
@@ -542,7 +587,9 @@ class _NavBar extends ConsumerWidget {
           curve: Motion.standard,
           height: AppShell.barHeight,
           decoration: BoxDecoration(
-            color: p.canvas.withValues(alpha: condensed ? 0.96 : 0.86),
+            color: immersive
+                ? Colors.transparent
+                : p.canvas.withValues(alpha: condensed ? 0.96 : 0.86),
             border: Border(
               bottom: BorderSide(
                 color: condensed ? p.hairline : Colors.transparent,
@@ -564,7 +611,7 @@ class _NavBar extends ConsumerWidget {
                 ],
                 SizedBox(width: wide ? Space.lg : Space.xxs),
                 if (searchLabel)
-                  _SearchTrigger(showShortcut: showShortcut)
+                  _SearchTrigger(showShortcut: showShortcut && !immersive)
                 else
                   ClayIconButton(
                     icon: Icons.search_rounded,
@@ -653,7 +700,7 @@ class _NavLink extends StatelessWidget {
     final focus = FocusManager.instance.primaryFocus;
     final fromKeyboard =
         focus?.context?.findAncestorWidgetOfExactType<_NavLink>() == this;
-    context.go(category.location);
+    AppShell.navigate(context, category.location);
     if (fromKeyboard) {
       // Le Navigator de la nouvelle page prend le focus à la construction.
       // Garder Tab sur le lien activé pour continuer le parcours de la barre.
@@ -739,7 +786,7 @@ class _NavMenu extends StatelessWidget {
         menuChildren: [
           for (final c in navCategories)
             MenuItemButton(
-              onPressed: () => context.go(c.location),
+              onPressed: () => AppShell.navigate(context, c.location),
               style: ButtonStyle(side: _focusBorder(context)),
               trailingIcon: active == c
                   ? const Icon(Icons.check_rounded)

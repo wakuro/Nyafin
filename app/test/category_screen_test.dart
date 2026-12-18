@@ -1,0 +1,211 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nyafin/core/router/app_router.dart';
+import 'package:nyafin/features/home/widgets/hero_carousel.dart';
+import 'package:nyafin/features/home/widgets/home_rail.dart';
+import 'package:nyafin/jellyfin.dart';
+import 'package:nyafin/main.dart';
+import 'package:nyafin/session.dart';
+import 'package:nyafin/shared/widgets/app_shell.dart';
+import 'package:nyafin/shared/widgets/media/poster_card.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _Mixed extends Jellyfin {
+  _Mixed() : super(Uri.parse('http://localhost/'), 'device');
+
+  final titles = <Json>[
+    {
+      'Id': 'a',
+      'Name': 'Horizon',
+      'Type': 'Series',
+      'Genres': ['Animation', 'Adventure'],
+      'ProductionLocations': ['Japan'],
+      'RecursiveItemCount': 28,
+    },
+    {
+      'Id': 'b',
+      'Name': 'Soleil',
+      'Type': 'Movie',
+      'Tags': ['Anime'],
+      'Genres': ['Adventure'],
+    },
+    {
+      'Id': 'c',
+      'Name': 'Nuages',
+      'Type': 'Series',
+      'Genres': ['Animé', 'Aventure'],
+    },
+    {
+      'Id': 'd',
+      'Name': 'Lune',
+      'Type': 'Movie',
+      'Genres': ['Animation', 'Adventure'],
+    },
+    {
+      'Id': 'e',
+      'Name': 'Vent',
+      'Type': 'Series',
+      'Genres': ['Animation', 'Adventure'],
+    },
+    {
+      'Id': 'f',
+      'Name': 'Pluie',
+      'Type': 'Series',
+      'ProductionLocations': ['Japon'],
+    },
+  ];
+  Json episode(String series, String name) => {
+    'SeriesId': series,
+    'SeriesName': name,
+    'Id': '${series}3',
+    'Type': 'Episode',
+    'IndexNumber': 3,
+    'RunTimeTicks': 9000000000,
+    'UserData': {'PlaybackPositionTicks': 3000000000},
+  };
+
+  @override
+  Future<dynamic> get(String path, [Json query = const {}]) async {
+    if (path == 'UserViews') {
+      return {
+        'Items': [
+          {'Id': 'mix', 'Name': 'Vidéos', 'CollectionType': 'mixed'},
+        ],
+      };
+    }
+    if (path == 'UserItems/Resume') {
+      return {
+        'Items': [episode('e', 'Vent'), episode('a', 'Horizon')],
+      };
+    }
+    if (path == 'Items' && query['isPlayed'] == true) {
+      return {
+        'Items': [titles[3], titles[1]],
+      };
+    }
+    if (path == 'Items' || path.endsWith('/Similar')) return {'Items': titles};
+    return {'Items': []};
+  }
+}
+
+void main() {
+  for (final size in [const Size(360, 720), const Size(1360, 926)]) {
+    testWidgets('Plein cadre, navigation et recommandations filtrées ($size)', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final session = Session()
+        ..api = _Mixed()
+        ..busy = false;
+      await tester.pumpWidget(NyafinApp(session: session));
+      await tester.pumpAndSettle();
+      final router = ProviderScope.containerOf(
+        tester.element(find.byType(AppShell)),
+        listen: false,
+      ).read(routerProvider);
+      final phone = size.width < 600;
+      expect(find.text('Collection'), findsOneWidget);
+      if (phone) {
+        expect(find.text('Animés'), findsNothing);
+        expect(find.text('Bibliothèque'), findsOneWidget);
+        expect(find.text('Profil'), findsOneWidget);
+      } else {
+        expect(find.text('Ma bibliothèque'), findsOneWidget);
+        expect(find.text('Séries'), findsOneWidget);
+        expect(find.text('Films'), findsOneWidget);
+      }
+      expect(find.text('Parce que vous avez vu Lune'), findsOneWidget);
+      if (phone) {
+        await tester.tap(find.text('Collection'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('Animés').first);
+      await tester.pumpAndSettle();
+      expect(router.state.uri.path, '/home/category/anime');
+      if (phone) {
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is Semantics &&
+                w.properties.label == 'Navigation : Collection' &&
+                w.properties.selected == true,
+          ),
+          findsOneWidget,
+        );
+        expect(find.byTooltip('Rechercher'), findsOneWidget);
+      }
+      expect(find.text('Reprendre · Ép. 3'), findsOneWidget);
+      expect(find.text('Reprendre la lecture'), findsOneWidget);
+      expect(find.text('Vent'), findsNothing);
+      final hero = find.byType(HeroCarousel);
+      expect(
+        tester.widget<HeroCarousel>(hero).items.map((c) => c.id),
+        unorderedEquals(['a', 'b', 'c']),
+      );
+      expect(tester.getSize(hero).width, size.width);
+      await tester.tap(find.byTooltip('Voir tout · Reprendre la lecture'));
+      await tester.pumpAndSettle();
+      expect(find.text('Vent'), findsNothing);
+      expect(find.text('Horizon'), findsOneWidget);
+      router.pop();
+      await tester.pumpAndSettle();
+      if (phone) {
+        await tester.drag(hero, const Offset(-240, 0));
+        await tester.pumpAndSettle();
+        expect(find.text('Reprendre · Ép. 3'), findsNothing);
+      }
+      final rail = find.byWidgetPredicate(
+        (w) => w is HomeRail && w.title == 'Parce que vous avez vu Soleil',
+      );
+      await Scrollable.ensureVisible(tester.element(rail), alignment: .5);
+      await tester.pumpAndSettle();
+      final cards = find.descendant(
+        of: rail,
+        matching: find.byType(PosterCard),
+      );
+      expect(tester.widgetList<PosterCard>(cards).map((w) => w.card.id), ['c']);
+      await tester.tap(
+        find
+            .descendant(
+              of: rail,
+              matching: find.byIcon(Icons.chevron_right_rounded),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widgetList<PosterCard>(find.byType(PosterCard))
+            .map((w) => w.card.id),
+        ['c'],
+      );
+      router.pop();
+      await tester.pumpAndSettle();
+      if (phone) {
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(router.state.uri.path, '/browse');
+      }
+      await tester.tap(find.text('Séries').first);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<HeroCarousel>(hero).items.map((c) => c.id),
+        unorderedEquals(['e', 'f']),
+      );
+      if (phone) {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(router.state.uri.path, '/browse');
+      }
+      await tester.tap(find.text('Films').first);
+      await tester.pumpAndSettle();
+      expect(tester.widget<HeroCarousel>(hero).items.single.id, 'd');
+      expect(find.text('Reprendre la lecture'), findsNothing);
+      expect(find.textContaining('Parce que vous avez vu'), findsNothing);
+    });
+  }
+}

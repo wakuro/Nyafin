@@ -8,12 +8,8 @@ abstract interface class SettingsRepository {
     Preferences preferences,
   );
 
-  /// Un champ absent conserve sa valeur sur le compte, même si elle a changé
-  /// depuis l'ouverture des réglages sur cet appareil.
   Future<Result<Preferences, AppFailure>> updatePlaybackPreferences({
-    List<String>? preferredLangs,
-    List<String>? preferredResolutions,
-    bool? dataSaver,
+    required List<String> preferredLangs,
   });
 
   Future<Result<Unit, AppFailure>> resetPreferences();

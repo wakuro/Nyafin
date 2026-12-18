@@ -11,6 +11,8 @@ import '../../domain/entities/anime.dart';
 import '../../domain/series.dart';
 import '../../domain/entities/continue_watching.dart';
 import '../../domain/repositories/catalog_repository.dart';
+import '../catalog/catalog_controller.dart';
+import '../profile/profile_history.dart';
 
 part 'home_recommendations.dart';
 

@@ -5,7 +5,7 @@ import '../../core/result.dart';
 import '../../domain/entities/user.dart';
 import '../../domain/repositories/settings_repository.dart';
 
-/// Une instance par profil. Le contrôle avant écriture contourne ce cache.
+/// Une instance par profil.
 final playbackCacheProvider = Provider(
   (ref) => PlaybackCache(ref.watch(settingsRepositoryProvider)),
 );

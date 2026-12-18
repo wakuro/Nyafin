@@ -1,6 +1,9 @@
 /// Passages sautables déduits des chapitres transmis par Jellyfin.
 library;
 
+import '../../jellyfin.dart';
+import '../../playback.dart';
+
 /// Un passage sautable, avec ses bornes.
 class SkipSegment {
   const SkipSegment({
@@ -14,8 +17,13 @@ class SkipSegment {
   final Duration start;
   final Duration end;
 
-  String get label =>
-      kind == 'ed' ? 'Passer le générique de fin' : 'Passer l\'intro';
+  String get label => kind == 'ed' ? 'Passer le générique' : 'Passer l’intro';
+
+  double progress(Duration position) =>
+      ((position - start).inMicroseconds / (end - start).inMicroseconds).clamp(
+        0.0,
+        1.0,
+      );
 
   bool contains(Duration position) => position >= start && position < end;
 
@@ -26,7 +34,7 @@ class SkipSegment {
   Duration targetIn(Duration duration) {
     if (duration <= Duration.zero) return end;
     final limite = duration - const Duration(seconds: 1);
-    return end > limite ? limite : end;
+    return end >= duration && limite > start ? limite : end;
   }
 }
 
@@ -108,13 +116,49 @@ List<SkipSegment> segmentsFromChapters(
   for (var i = 0; i < chapters.length; i++) {
     final kind = _kindOf(chapters[i].title);
     if (kind == null) continue;
+    if (kind == 'op' && i + 1 == chapters.length) continue;
     final fin = i + 1 < chapters.length ? chapters[i + 1].start : duration;
     // Un « chapitre » d'une poignée de secondes est un marqueur, pas un
     // générique : proposer de le sauter ferait clignoter un bouton.
-    if (fin - chapters[i].start < const Duration(seconds: 10)) continue;
+    if (chapters[i].start.isNegative ||
+        fin > duration ||
+        fin - chapters[i].start < const Duration(seconds: 10)) {
+      continue;
+    }
     segments.add(SkipSegment(kind: kind, start: chapters[i].start, end: fin));
   }
   return segments;
+}
+
+/// Les bornes explicites de Jellyfin priment sur les titres de chapitres.
+List<SkipSegment> jellyfinSegments(
+  Iterable<Json> rows,
+  List<Chapter> chapters,
+  Duration duration,
+) {
+  final explicit = <SkipSegment>[];
+  for (final row in rows) {
+    final kind = switch (row['Type']) {
+      'Intro' => 'op',
+      'Outro' => 'ed',
+      _ => null,
+    };
+    if (kind == null || row['StartTicks'] is! int || row['EndTicks'] is! int) {
+      continue;
+    }
+    final start = fromTicks(row['StartTicks']);
+    final end = fromTicks(row['EndTicks']);
+    if (start.isNegative || end <= start || end > duration) continue;
+    explicit.add(SkipSegment(kind: kind, start: start, end: end));
+  }
+  return [
+    ...explicit,
+    for (final ch in segmentsFromChapters(chapters, duration))
+      if (!explicit.any(
+        (s) => s.kind == ch.kind || (s.start < ch.end && s.end > ch.start),
+      ))
+        ch,
+  ]..sort((a, b) => a.start.compareTo(b.start));
 }
 
 /// Le segment dans lequel se trouve la lecture, s'il y en a un.

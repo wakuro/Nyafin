@@ -79,51 +79,6 @@ class _FilmMeta extends StatelessWidget {
   }
 }
 
-class _FilmVersions extends ConsumerWidget {
-  const _FilmVersions(this.film, this.episode);
-  final Anime film;
-  final Episode episode;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final versions = _distinctLabels(
-      ref.watch(filmVersionsProvider((film, episode))).valueOrNull ?? const [],
-    );
-    if (versions.isEmpty) return const SizedBox.shrink();
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: Space.sm),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            Icons.subtitles_outlined,
-            size: 18,
-            color: theme.colorScheme.primary,
-            semanticLabel: 'Versions disponibles',
-          ),
-          const SizedBox(width: Space.xs),
-          Flexible(
-            child: Wrap(
-              spacing: Space.md,
-              runSpacing: Space.xxs,
-              children: [
-                for (final version in versions)
-                  Text(
-                    version,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: context.palette.textMid,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _FilmCredits extends StatelessWidget {
   const _FilmCredits(this.film);
   final Anime film;
@@ -159,9 +114,8 @@ class _FilmCredits extends StatelessWidget {
 }
 
 class _RelatedTitles extends ConsumerWidget {
-  const _RelatedTitles(this.links, {required this.film});
+  const _RelatedTitles(this.links);
   final List<AnimeCard> links;
-  final bool film;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -176,11 +130,8 @@ class _RelatedTitles extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            film ? 'Dans le même univers' : 'Autres saisons',
-            style: film ? theme.headlineSmall : theme.titleMedium,
-          ),
-          SizedBox(height: film ? Space.md : Space.sm),
+          Text('Dans le même univers', style: theme.headlineSmall),
+          const SizedBox(height: Space.md),
           Wrap(
             spacing: Space.md,
             runSpacing: Space.sm,
@@ -199,9 +150,8 @@ class _RelatedTitles extends ConsumerWidget {
                         padding: const EdgeInsets.all(Space.xs),
                         child: Row(
                           children: [
-                            if (!film ||
-                                (card.coverImageUrl?.trim().isNotEmpty ??
-                                    false)) ...[
+                            if (card.coverImageUrl?.trim().isNotEmpty ??
+                                false) ...[
                               SizedBox(
                                 width: 46,
                                 height: 68,
@@ -266,7 +216,7 @@ class _SimilarFilms extends ConsumerWidget {
     if (index == null || index.isEmpty || taste == null) {
       return const SizedBox.shrink();
     }
-    // Un rejet reste valable si seule une autre édition a une source active.
+    // Un rejet s’applique aussi aux autres fiches du même film.
     final exclusions = [...related];
     for (final id in taste.disliked.where((id) => !index.containsKey(id))) {
       final cached = ref.watch(cachedCardProvider(id));

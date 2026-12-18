@@ -33,7 +33,9 @@ class HomeRail extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final scale = MediaQuery.textScalerOf(context);
     final width = MediaQuery.sizeOf(context).width;
-    if (width >= 1000 && scale.scale(16) <= 16) {
+    // Le titre personnalisé contient parfois le titre complet d'une œuvre.
+    // MediaRail garde son titre sur une seule ligne, sans limite de largeur.
+    if (width >= 1000 && scale.scale(16) <= 16 && title.length < 48) {
       return MediaRail(
         title: title,
         subtitle: subtitle,

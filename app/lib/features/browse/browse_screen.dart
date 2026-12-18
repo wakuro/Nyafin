@@ -35,7 +35,7 @@ class BrowseScreen extends ConsumerWidget {
     final index = ref.watch(browseIndexProvider);
     final all = index.valueOrNull?.values.toList() ?? <AnimeCard>[];
     final phone = AppShell.isPhone(context);
-    final cards = _cards(all, phone: phone);
+    final cards = _cards(all);
     final narrow = MediaQuery.sizeOf(context).width < 700;
     final gutter = phone
         ? phoneGutter
@@ -80,7 +80,7 @@ class BrowseScreen extends ConsumerWidget {
                   Semantics(
                     header: true,
                     child: Text(
-                      _title,
+                      'Collection',
                       style: narrow ? text.headlineSmall : text.displaySmall,
                     ),
                   ),
@@ -170,15 +170,11 @@ class BrowseScreen extends ConsumerWidget {
         : AmbientBackdrop(tone: context.palette.brand, child: scroll);
   }
 
-  String get _title => switch (filter) {
-    _ => 'Explorer',
-  };
-
-  List<AnimeCard> _cards(List<AnimeCard> all, {required bool phone}) {
+  List<AnimeCard> _cards(List<AnimeCard> all) {
     var result = all;
-
-    if ((filter == 'movies' || filter == 'series')) {
-      result = result.where((c) => c.isMovie == (filter == 'movies')).toList();
+    final category = MediaCategory.fromKey(filter);
+    if (category != null) {
+      result = result.where((c) => c.category == category).toList();
     }
 
     result.sort((a, b) => (b.averageScore ?? 0).compareTo(a.averageScore ?? 0));

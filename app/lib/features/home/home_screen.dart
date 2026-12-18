@@ -12,6 +12,8 @@ import '../../domain/series.dart';
 import '../../domain/entities/continue_watching.dart';
 import '../../domain/repositories/catalog_repository.dart';
 import '../../shared/widgets/app_shell.dart';
+import '../../shared/widgets/clay/clay_tappable.dart';
+import '../../shared/widgets/media/smart_image.dart';
 import '../../shared/widgets/nyanim_loading.dart';
 import '../../shared/widgets/nyanim_state.dart';
 import '../../shared/widgets/media/poster_card.dart';
@@ -20,11 +22,13 @@ import 'home_controller.dart';
 import 'widgets/continue_watching_rail.dart';
 import '../catalog/menus/anime_menu.dart';
 import '../catalog/menus/episode_menu.dart';
+import '../search/search_overlay.dart';
 import 'widgets/hero_carousel.dart';
 import 'widgets/home_rail.dart';
 import 'widgets/ranked_poster.dart';
 
 part 'category_screen.dart';
+part 'category_page.dart';
 
 List<HomeSection> _ordered(List<HomeSection> sections) {
   final latest = sections.where((s) => s.key == 'latest_episodes').firstOrNull;
@@ -73,6 +77,7 @@ class HomeScreen extends ConsumerWidget {
         const <ContinueWatchingItem>[];
     final phone = AppShell.isPhone(context);
     final sections = [
+      ?ref.watch(becauseWatchedProvider(null)),
       ref.watch(phone ? forYouProvider : desktopForYouProvider),
       ...ordered.where((s) => s.key != 'for_you'),
     ];
@@ -115,7 +120,7 @@ class HomeScreen extends ConsumerWidget {
                   interval: appearance.autoRotate ? appearance.interval : null,
                   onOpen: (card) =>
                       context.push('/catalog/${card.id}', extra: card),
-                  onPlay: (card) => _play(context, ref, card),
+                  onPlay: (card) => play(context, ref, card),
                 ),
               ),
             )
@@ -191,7 +196,7 @@ class HomeScreen extends ConsumerWidget {
   }
 
   /// La reprise locale connaît l'épisode ; sinon la fiche résout l'autoplay.
-  void _play(BuildContext context, WidgetRef ref, AnimeCard card) {
+  static void play(BuildContext context, WidgetRef ref, AnimeCard card) {
     final resume = (ref.read(continueWatchingProvider).valueOrNull ?? const [])
         .where((i) => i.animeId == card.id)
         .firstOrNull;
@@ -205,16 +210,24 @@ class HomeScreen extends ConsumerWidget {
 }
 
 class _SectionRail extends ConsumerWidget {
-  const _SectionRail({required this.section});
+  const _SectionRail({required this.section, this.immersive = false});
 
   final HomeSection section;
+  final bool immersive;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // Les notes du catalogue Jellyfin déterminent le classement.
     final ranked = section.key == 'top_month';
     final phone = AppShell.isPhone(context);
-    final width = phone && !ranked
+    final width = immersive
+        ? phone
+              ? ((MediaQuery.sizeOf(context).width - 100) / 3).clamp(
+                  96.0,
+                  144.0,
+                )
+              : 144.0
+        : phone && !ranked
         ? ((MediaQuery.sizeOf(context).width - 48) / 3).clamp(100.0, 148.0)
         : RankedPoster.posterWidth;
     final items = ranked
@@ -223,7 +236,7 @@ class _SectionRail extends ConsumerWidget {
 
     return HomeRail(
       title: section.title,
-      trailing: _SeeAll(section: section),
+      trailing: _SeeAll(section: section, compact: immersive),
       subtitle: phone && section.key != 'latest_episodes'
           ? null
           : _subtitleFor(section.key),
@@ -238,7 +251,11 @@ class _SectionRail extends ConsumerWidget {
           width / MediaRatio.poster +
           MediaQuery.textScalerOf(context).scale(72),
       itemBuilder: (context, i) {
-        final avecMenu = _HomePoster(section: section, initial: items[i]);
+        final avecMenu = _HomePoster(
+          section: section,
+          initial: items[i],
+          compact: immersive,
+        );
         return ranked ? RankedPoster(rank: i + 1, poster: avecMenu) : avecMenu;
       },
     );
@@ -257,11 +274,13 @@ class _ColdStart extends StatelessWidget {
     required this.loading,
     required this.failed,
     required this.retry,
+    this.emptyTitle = 'Le catalogue est vide',
   });
 
   final bool loading;
   final bool failed;
   final VoidCallback retry;
+  final String emptyTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -280,9 +299,7 @@ class _ColdStart extends StatelessWidget {
             child: loading
                 ? const NyanimLoading('Premier chargement du catalogue…')
                 : NyanimState(
-                    title: failed
-                        ? 'Catalogue indisponible'
-                        : 'Le catalogue est vide',
+                    title: failed ? 'Catalogue indisponible' : emptyTitle,
                     message: failed
                         ? 'Impossible de charger le catalogue. Réessayez dans un instant.'
                         : 'Aucune œuvre à afficher pour le moment.',

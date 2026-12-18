@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../domain/entities/episode.dart';
 import '../../../domain/entities/user_anime_state.dart';
-import '../../../shared/widgets/clay/clay_button.dart';
 import '../../../shared/widgets/clay/clay_chip.dart';
 import '../../../shared/widgets/clay/clay_progress.dart';
 import '../../../shared/widgets/clay/clay_surface.dart';
@@ -46,8 +45,6 @@ class _EpisodeImageState extends State<_EpisodeImage> {
 /// Carte plutôt que ligne : quatre par rangée, pour que la miniature — la
 /// seule information qui aide vraiment à reconnaître un épisode — occupe une
 /// vraie surface au lieu d'un timbre-poste au bord d'un tableau.
-///
-/// « Choisir la version » ouvre les pistes et versions de Jellyfin.
 class EpisodeTile extends StatelessWidget {
   const EpisodeTile({
     super.key,
@@ -55,13 +52,11 @@ class EpisodeTile extends StatelessWidget {
     required this.onPlay,
     required this.tone,
     this.progress,
-    this.onChangeSource,
     this.inRail = false,
   });
 
   final Episode episode;
   final VoidCallback onPlay;
-  final VoidCallback? onChangeSource;
   final UserEpisodeProgress? progress;
   final Color tone;
   final bool inRail;
@@ -70,7 +65,7 @@ class EpisodeTile extends StatelessWidget {
       width * .6 + Space.md + 80 * scale.clamp(1, double.infinity);
 
   /// Hauteur de tout ce qui n'est pas la miniature : titre, synopsis, note,
-  /// date, durée, rangée des sources, marges internes et filet.
+  /// date, durée, progression, marges internes et filet.
   ///
   /// La grille doit la connaître. Elle dimensionnait ses tuiles par un
   /// `childAspectRatio` fixe, or seule la miniature suit la largeur (en
@@ -79,11 +74,8 @@ class EpisodeTile extends StatelessWidget {
   /// constant, la tuile débordait dès que les colonnes se resserraient.
   ///
   /// La valeur couvre le **cas le plus chargé** : un épisode qui a tout
-  /// (synopsis sur deux lignes, note, date, reprise en cours, plusieurs
-  /// sources). Toute ligne ajoutée à la légende doit être répercutée ici —
-  /// le test « tient dans la hauteur que la grille lui impose » construit
-  /// justement cet épisode-là.
-  static const double captionExtent = 158;
+  /// (synopsis sur deux lignes, note, date et reprise en cours).
+  static const double captionExtent = 124;
 
   /// Ce que la carte consomme en largeur autour de la miniature.
   static const double horizontalInsets = Space.xs * 2 + 2;
@@ -97,7 +89,6 @@ class EpisodeTile extends StatelessWidget {
     final p = context.palette;
     final theme = Theme.of(context);
     final e = episode;
-    final count = e.sourceCount;
     final pr = progress;
     final watched = pr?.isCompleted ?? false;
 
@@ -346,42 +337,6 @@ class EpisodeTile extends StatelessWidget {
                       ),
                     ),
                   ],
-                ],
-              ),
-              const SizedBox(height: Space.xxs),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: switch (count) {
-                        > 1 => ClayBadge(
-                          label: '$count VERSIONS',
-                          icon: Icons.hub_outlined,
-                        ),
-                        1 => const ClayBadge(label: '1 VERSION'),
-                        _ => const Tooltip(
-                          message:
-                              'Ouvrir l’épisode pour sélectionner une version',
-                          child: ClayBadge(label: 'VERSIONS'),
-                        ),
-                      },
-                    ),
-                  ),
-                  if (onChangeSource != null)
-                    AnimatedOpacity(
-                      duration: MediaQuery.disableAnimationsOf(context)
-                          ? Duration.zero
-                          : Motion.fast,
-                      opacity: active ? 1 : 0.85,
-                      child: ClayIconButton(
-                        icon: Icons.swap_horiz_rounded,
-                        size: 30,
-                        tooltip: 'Choisir la version',
-                        onPressed: onChangeSource,
-                      ),
-                    ),
                 ],
               ),
             ],

@@ -26,11 +26,15 @@ import '../../shared/widgets/clay/clay_surface.dart';
 import '../catalog/catalog_controller.dart';
 import '../home/home_controller.dart';
 import 'playback_next.dart';
+import 'open_media.dart';
 import 'skip_segments.dart';
 import 'widgets/player_loader.dart';
 import 'widgets/player_controls.dart';
 import 'widgets/premiere_card.dart';
-import 'widgets/source_panel.dart';
+import 'widgets/language_panel.dart';
+import 'widgets/episode_panel.dart';
+
+enum _Panel { languages, episodes }
 
 bool get _mobile =>
     !kIsWeb &&
@@ -85,7 +89,6 @@ class PlayerScreen extends ConsumerStatefulWidget {
   const PlayerScreen({
     required this.episodeId,
     this.animeId,
-    this.openSources = false,
     this.restart = false,
     super.key,
   });
@@ -94,9 +97,6 @@ class PlayerScreen extends ConsumerStatefulWidget {
 
   final String? animeId;
 
-  /// Ouvre directement le panneau de sources — c'est ce que fait le bouton
-  /// « Choisir la version » de la fiche.
-  final bool openSources;
   final bool restart;
 
   @override
@@ -109,8 +109,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   int _jumpSeconds = 0;
   bool _doubleTapRight = false;
   Timer? _jumpTimer;
-  bool _sourcesOpen = false;
-  bool _menuOpen = false;
+  _Panel? _panel;
   bool _buffering = false;
 
   bool _leaving = false, _declined = false, _dismissed = false;
@@ -120,9 +119,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   late final api = ref.read(apiProvider);
   late final VoidCallback refreshCatalog;
   Json item = {};
-  List<Json> get versions =>
-      (item['MediaSources'] as List? ?? []).whereType<Json>().toList();
-  Preferences prefs = const Preferences();
   final player = Player(
     configuration: const PlayerConfiguration(
       libass: true,
@@ -134,7 +130,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   Playback? playback;
   final subscriptions = <StreamSubscription>[];
   Timer? timer;
-  bool loading = true, finished = false, syncError = false, transcoding = false;
+  bool loading = true, finished = false, syncError = false;
+  int _subtitleRequest = 0;
+  bool _reported = false;
   String? error;
   Duration last = Duration.zero;
   int attempt = 0;
@@ -142,15 +140,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   /// Les génériques qu'on sait sauter, et celui où l'on se trouve.
   List<SkipSegment> _skips = const [];
   SkipSegment? _skipNow;
+  int _skipSecond = -1;
 
   PlayerFullScreen get _fullScreen => ref.read(_windowProvider);
 
   @override
   void initState() {
     super.initState();
-    _sourcesOpen = widget.openSources;
     refreshCatalog = ref.read(catalogRepositoryProvider).refresh;
-    _initialRail = ref.read(nextEpisodesProvider).valueOrNull;
     subscriptions.addAll([
       player.stream.buffering.listen((b) {
         if (_active && b != _buffering) setState(() => _buffering = b);
@@ -162,27 +159,31 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         if (!loading && !finished && p > Duration.zero) last = p;
         if (_active && !loading) {
           final segment = segmentAt(_skips, p);
-          if (segment != _skipNow) setState(() => _skipNow = segment);
+          if (segment != _skipNow ||
+              (segment != null && _skipSecond != p.inSeconds)) {
+            setState(() {
+              _skipNow = segment;
+              _skipSecond = p.inSeconds;
+            });
+          }
         }
       }),
       player.stream.completed.listen((done) {
-        if (done && !loading && !finished && mounted) {
+        if (done && !loading && !finished && _active && error == null) {
           if (player.state.duration > Duration.zero) {
             last = player.state.duration;
           }
-          setState(() => finished = true);
+          setState(() {
+            finished = true;
+            _skipNow = null;
+            _panel = null;
+          });
           _restartIdleTimer();
           send('Stopped');
         }
       }),
       player.stream.error.listen((_) {
-        if (_active && !loading && !finished && mounted && error == null) {
-          if (!transcoding) {
-            _retryTranscode();
-          } else {
-            setState(() => error = 'Impossible de décoder la vidéo.');
-          }
-        }
+        if (_active && !loading && !finished && error == null) _fallback();
       }),
     ]);
     timer = Timer.periodic(const Duration(seconds: 10), (_) {
@@ -191,66 +192,29 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _prepare();
   }
 
-  Future<void> _prepare() async {
-    setState(() {
-      loading = true;
-      error = null;
-    });
-    try {
-      final cache = ref.read(playbackCacheProvider);
-      final v = await api.get('Items/${widget.episodeId}') as Json;
-      prefs =
-          cache.value ??
-          (await cache.refresh()).valueOrNull ??
-          const Preferences();
-      if (!_active) return;
-      item = v;
-      final start = widget.restart ? Duration.zero : fromTicks(position(item));
-      final sources = versions;
-      Json? selected;
-      for (final res in prefs.preferredResolutions) {
-        final height = int.tryParse(res.replaceAll('p', ''));
-        selected = sources
-            .where(
-              (s) => (s['MediaStreams'] as List? ?? []).any(
-                (t) => t['Type'] == 'Video' && t['Height'] == height,
-              ),
-            )
-            .firstOrNull;
-        if (selected != null) break;
-      }
-      await _version(selected ?? sources.firstOrNull, start, automatic: true);
-    } catch (e) {
-      if (_active) {
-        setState(() {
-          loading = false;
-          error = problem(e);
-        });
-      }
-    }
+  Future<bool> _preferFrench() async {
+    final cache = ref.read(playbackCacheProvider);
+    final prefs =
+        cache.value ??
+        (await cache.refresh()).valueOrNull ??
+        const Preferences();
+    return Preferences.preferredVersion(prefs.preferredLangs) == 'vf';
   }
 
-  Future<void> _version(
-    Json? source,
-    Duration start, {
-    bool automatic = false,
-  }) {
-    final tracks = (source?['MediaStreams'] as List? ?? []).whereType<Json>();
-    final vf = Preferences.preferredVersion(prefs.preferredLangs) == 'vf';
-    final choice = preferredTracks(tracks, vf: vf);
-    return open(
-      start,
-      force: prefs.dataSaver,
-      sourceId: source?['Id'],
-      automatic: automatic,
-      audio: choice.audio,
-      subtitle: choice.subtitle,
+  Future<void> _prepare({bool restart = false}) => _open(() async {
+    final result = await Playback.prepare(
+      api,
+      widget.episodeId,
+      restart: restart || widget.restart,
+      vf: _preferFrench(),
     );
-  }
+    item = result.item;
+    return result.play;
+  });
 
   Future<void> send(String event) async {
     final current = playback;
-    if (current == null) return;
+    if (current == null || !_reported) return;
     try {
       await current.report(event, last, !player.state.playing);
       if (_active && syncError) setState(() => syncError = false);
@@ -259,88 +223,110 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     }
   }
 
-  Future<void> stop() async {
-    final sent = send('Stopped');
-    playback = null;
-    await player.stop();
-    await sent.timeout(const Duration(seconds: 3), onTimeout: () {});
+  void _fallback() {
+    final play = playback;
+    if (play == null || play.method == 'Transcode') {
+      setState(() {
+        loading = false;
+        error = 'Impossible de décoder la vidéo.';
+      });
+      return;
+    }
+    final position = last;
+    unawaited(
+      _open(() async => play.fallback(position, vf: await _preferFrench())),
+    );
   }
 
-  Future<void> _retryTranscode() => open(
-    last,
-    force: true,
-    sourceId: playback?.source['Id'],
-    audio: playback?.audio,
-    subtitle: playback?.subtitle,
-  );
-
-  Future<void> open(
-    Duration start, {
-    bool force = false,
-    bool automatic = false,
+  Future<void> _reopen(
+    Playback play, {
+    required bool force,
     int? audio,
     int? subtitle,
-    String? sourceId,
-  }) async {
+  }) {
+    final start = ticks(last);
+    return _open(
+      () => Playback.open(
+        api,
+        play.id,
+        start,
+        remux: !force,
+        transcode: force,
+        sourceId: play.source['Id'],
+        audio: audio ?? play.audio,
+        subtitle: subtitle ?? play.subtitle,
+      ),
+    );
+  }
+
+  Future<void> _open(Future<Playback> Function() negotiate) async {
     final key = ++attempt;
     setState(() {
       loading = true;
       error = null;
       finished = false;
+      _panel = null;
+      _skipNow = null;
+      _skips = const [];
     });
     try {
-      if (playback != null) await stop();
+      if (playback != null) {
+        unawaited(send('Stopped'));
+        playback = null;
+        _reported = false;
+        await player.stop();
+      }
       if (!_active || key != attempt) return;
-      last = start;
-      final play = await Playback.open(
-        api,
-        item['Id'],
-        ticks(start),
-        transcode: force,
-        automatic: automatic,
-        audio: audio,
-        subtitle: subtitle,
-        sourceId: sourceId,
-      );
+      final play = await negotiate();
       if (!_active || key != attempt) return;
       playback = play;
-      transcoding = play.method == 'Transcode';
-      final ready = player.stream.duration
-          .firstWhere((d) => d > Duration.zero)
-          .timeout(const Duration(seconds: 25));
-      await Future.wait([
-        ready,
-        player.open(
-          Media(play.url.toString(), httpHeaders: api.headers, start: start),
-        ),
-      ]);
+      last = play.start;
+      await openMedia(player, play, firstLoad: key == 1);
       if (!_active || key != attempt) return;
-      _skips = segmentsFromChapters([
-        for (final ch in item['Chapters'] ?? [])
-          Chapter(
-            title: ch['Name'] ?? '',
-            start: fromTicks(ch['StartPositionTicks']),
-          ),
-      ], player.state.duration);
+      _initialRail ??= ref.read(nextEpisodesProvider).valueOrNull;
+      _reported = true;
       setState(() => loading = false);
       _restartIdleTimer();
-      if (widget.openSources && _sourcesOpen) await player.pause();
       send('Playing');
-      if (!transcoding && play.audio != null) {
+      unawaited(_loadSegments(play));
+      if (play.method == 'DirectPlay' && play.audio != null) {
         await selectTrack('Audio', play.audio!);
       }
-      if (mounted && key == attempt) {
+      if (_active && key == attempt) {
         await selectTrack('Subtitle', play.subtitle ?? -1);
       }
     } catch (e) {
       if (!_active || key != attempt) return;
-      if (!force && playback?.method == 'DirectPlay') {
-        return _retryTranscode();
+      if (playback != null) {
+        _fallback();
+        return;
       }
       setState(() {
         loading = false;
-        error = e is Failure ? e.message : 'Lecture impossible. Essayez le transcodage ou vérifiez votre serveur.';
+        error = problem(e);
       });
+    }
+  }
+
+  Future<void> _loadSegments(Playback play) async {
+    final chapters = [
+      for (final ch in (item['Chapters'] as List? ?? []).whereType<Json>())
+        if (ch['StartPositionTicks'] is int)
+          Chapter(
+            title: ch['Name'] ?? '',
+            start: fromTicks(ch['StartPositionTicks']),
+          ),
+    ];
+    final duration = player.state.duration > Duration.zero
+        ? player.state.duration
+        : fromTicks(item['RunTimeTicks']);
+    _skips = segmentsFromChapters(chapters, duration);
+    try {
+      final result = await api.get('MediaSegments/${play.id}');
+      if (!_active || playback != play) return;
+      _skips = jellyfinSegments(items(result), chapters, duration);
+    } catch (_) {
+      // Serveurs sans MediaSegments : conserver les chapitres nommés.
     }
   }
 
@@ -348,10 +334,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final play = playback;
     if (play == null) return;
     final audio = type == 'Audio';
+    final request = audio ? 0 : ++_subtitleRequest;
+    final streaming = play.method != 'DirectPlay';
     final tracks = play.tracks(type);
     final track = tracks.where((s) => s['Index'] == index).firstOrNull;
     try {
-      if (transcoding &&
+      if (streaming &&
           ((audio && index != play.audio) ||
               (!audio &&
                   (track?['IsTextSubtitleStream'] == false ||
@@ -361,12 +349,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             s['IsTextSubtitleStream'] == false,
                       )) &&
                   index != play.subtitle))) {
-        await open(
-          last,
-          force: true,
+        await _reopen(
+          play,
+          force: play.method == 'Transcode',
           audio: audio ? index : play.audio,
           subtitle: audio ? play.subtitle : index,
-          sourceId: play.source['Id'],
         );
         return;
       }
@@ -374,12 +361,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         await player.setSubtitleTrack(SubtitleTrack.no());
       } else if (track == null) {
         return;
-      } else if (!audio && (track['IsExternal'] == true || transcoding)) {
+      } else if (!audio && (track['IsExternal'] == true || streaming)) {
         if (track['IsTextSubtitleStream'] == false) return;
         final text = await api.get(
           'Videos/${play.id}/${play.source['Id']}/Subtitles/$index/Stream.srt',
         );
-        if (playback != play) return;
+        if (!_active || playback != play || request != _subtitleRequest) return;
         await player.setSubtitleTrack(
           SubtitleTrack.data(
             text,
@@ -387,7 +374,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             language: track['Language'],
           ),
         );
-      } else if (!transcoding) {
+      } else if (!streaming) {
         final n =
             tracks
                 .where((s) => s['IsExternal'] != true)
@@ -405,6 +392,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           );
         }
       }
+      if (!_active ||
+          playback != play ||
+          (!audio && request != _subtitleRequest)) {
+        return;
+      }
       if (audio) {
         play.audio = index;
       } else {
@@ -414,9 +406,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Piste indisponible. Essayez une autre version.'),
-          ),
+          const SnackBar(content: Text('Cette piste est indisponible.')),
         );
       }
     }
@@ -457,15 +447,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   // ── Commandes ─────────────────────────────────────────────────────────
 
   /// Les commandes s'effacent après trois secondes d'inactivité, mais jamais
-  /// tant que le panneau de sources est ouvert : masquer une liste qu'on est
+  /// tant qu'un panneau est ouvert : masquer une liste qu'on est
   /// en train de lire serait absurde.
   void _restartIdleTimer() {
     _idleTimer?.cancel();
     if (!_controlsVisible) setState(() => _controlsVisible = true);
     _idleTimer = Timer(const Duration(seconds: 3), () {
       if (!_active ||
-          _sourcesOpen ||
-          _menuOpen ||
+          _panel != null ||
           (_mobile && playback != null && !player.state.playing) ||
           MediaQuery.accessibleNavigationOf(context)) {
         return;
@@ -476,6 +465,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   /// Montre l'habillage s'il est masqué, le masque s'il est visible.
   void _toggleControls() {
+    if (_panel != null) return _closePanel();
     _idleTimer?.cancel();
     setState(() => _controlsVisible = !_controlsVisible);
     if (_controlsVisible) _restartIdleTimer();
@@ -501,11 +491,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     });
   }
 
-  void _closeSources() {
-    setState(() => _sourcesOpen = false);
-    if (widget.openSources && !finished && playback != null && error == null) {
-      player.play();
-    }
+  void _closePanel() => _togglePanel(null);
+
+  void _togglePanel(_Panel? panel) {
+    setState(() => _panel = _panel == panel ? null : panel);
     _restartIdleTimer();
   }
 
@@ -525,8 +514,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     if (!_active ||
         !_canSuggest ||
         (_declined && next.kind != SuggestionKind.similar) ||
-        _sourcesOpen ||
-        _menuOpen ||
+        _panel != null ||
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
@@ -536,78 +524,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   void _changeEpisode(Episode target) {
     if (!_active) return;
+    if (target.id == widget.episodeId) return _closePanel();
     _leaving = true;
     // Remplacer seulement la page du lecteur pour conserver la fiche (ou
     // l'écran d'origine) sous le geste de retour, même après plusieurs sauts.
-    context.replace('/player/${target.id}?animeId=${widget.animeId}');
-  }
-
-  Future<void> _showEpisodes(List<Episode> episodes, int current) async {
-    setState(() => _menuOpen = true);
-    final episode = await showModalBottomSheet<Episode>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: context.palette.surfaceHigh,
-      builder: (context) => FractionallySizedBox(
-        heightFactor: .85,
-        child: SafeArea(
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  const SizedBox(width: Space.md),
-                  Expanded(
-                    child: Text(
-                      'Épisodes',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Fermer',
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-              Expanded(
-                child: ListView.builder(
-                  itemCount: episodes.length,
-                  itemBuilder: (context, i) {
-                    final episode = episodes[i];
-                    final title = episode.titleFr ?? episode.title;
-                    return ListTile(
-                      selected: i == current,
-                      title: Text(
-                        'S${episode.seasonNumber} · Épisode ${episode.episodeNumber}',
-                      ),
-                      subtitle: title == null
-                          ? null
-                          : Text(
-                              title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                      trailing: i == current
-                          ? const Icon(Icons.equalizer_rounded)
-                          : null,
-                      onTap: () => Navigator.pop(context, episode),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    context.replace(
+      '/player/${target.id}?animeId=${widget.animeId ?? item['SeriesId']}',
     );
-    if (!_active) return;
-    setState(() => _menuOpen = false);
-    if (episode != null && episode.id != widget.episodeId) {
-      _changeEpisode(episode);
-    } else {
-      _restartIdleTimer();
-    }
   }
 
   /// Les touches du lecteur.
@@ -628,13 +551,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       if (event.logicalKey != LogicalKeyboardKey.escape) {
         return KeyEventResult.ignored;
       }
-      if (event is KeyDownEvent) {
-        if (_sourcesOpen && error != null) {
-          setState(() => _sourcesOpen = false);
-        } else {
-          _leave();
-        }
-      }
+      if (event is KeyDownEvent) _leave();
       return KeyEventResult.handled;
     }
     _restartIdleTimer();
@@ -680,8 +597,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       case LogicalKeyboardKey.escape:
         // Échap sort d'abord du plein écran : c'est le geste attendu, et
         // quitter la lecture au premier appui surprendrait.
-        if (_sourcesOpen) {
-          _closeSources();
+        if (_panel != null) {
+          _closePanel();
         } else if (!finished && _fullScreen.isFullScreen) {
           unawaited(_toggleFullScreen());
         } else {
@@ -736,10 +653,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     canPop: false,
     onPopInvokedWithResult: (didPop, _) {
       if (didPop) return;
-      if (_sourcesOpen &&
-          !loading &&
-          (playback != null || versions.length > 1)) {
-        _closeSources();
+      if (_panel != null) {
+        _closePanel();
       } else {
         _leave();
       }
@@ -753,12 +668,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final phone = _mobile && isPhoneSize(MediaQuery.sizeOf(context));
     final controller = video;
 
-    final animeId = widget.animeId;
-    final rail = animeId == null
+    final animeId = widget.animeId ?? item['SeriesId'] as String?;
+    final ready = !loading && error == null && animeId != null;
+    final rail = !ready
         ? const <ContinueWatchingItem>[]
         : ref.watch(nextEpisodesProvider).asData?.value ??
               const <ContinueWatchingItem>[];
-    final detail = animeId == null
+    final detail = !ready || item['Type'] == 'Movie'
         ? null
         : ref.watch(animeDetailProvider(animeId)).valueOrNull;
     final episodes = [...?detail?.episodes]
@@ -781,9 +697,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         ? _suggestion(animeId, next, rail)
         : null;
     final autoplay =
-        premiere != null &&
-        premiere.kind != SuggestionKind.similar &&
-        !prefs.dataSaver;
+        premiere != null && premiere.kind != SuggestionKind.similar;
     final episodeTitle = episode?.titleFr ?? episode?.title;
 
     return Scaffold(
@@ -848,21 +762,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     ),
                   ),
                 ),
-              if (playback != null && !loading)
+              if (playback != null && !loading && error == null)
                 PlayerControls(
                   mobile: phone,
-                  skipLabel: _skipNow?.label,
+                  skipLabel: _panel == null ? _skipNow?.label : null,
+                  skipProgress: _skipNow?.progress(player.state.position) ?? 0,
                   onSkip: _skipCurrentSegment,
-                  language: playback
-                      ?.tracks('Audio')
-                      .where((a) => a['Index'] == playback?.audio)
-                      .firstOrNull?['Language']
-                      ?.toString()
-                      .toUpperCase(),
                   onJump: _jump,
-                  onEpisodes: episodes.length < 2
+                  onEpisodes: episode == null
                       ? null
-                      : () => _showEpisodes(episodes, index),
+                      : () => _togglePanel(_Panel.episodes),
                   onInteraction: _restartIdleTimer,
                   player: player,
                   onSeek: player.seek,
@@ -878,11 +787,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       : 'S${episode.seasonNumber.toString().padLeft(2, '0')}'
                             ' É${episode.episodeNumber.toString().padLeft(2, '0')}'
                             '${episodeTitle == null ? '' : ' · $episodeTitle'}',
-                  visible: _controlsVisible && !_sourcesOpen,
-                  onMenuChanged: (open) {
-                    if (_active) setState(() => _menuOpen = open);
-                    if (!open && _active) _restartIdleTimer();
-                  },
+                  visible: _controlsVisible,
                   onPrevious: index > 0
                       ? () => _changeEpisode(episodes[index - 1])
                       : null,
@@ -890,10 +795,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       ? () => _changeEpisode(episodes[index + 1])
                       : null,
                   onBack: _leave,
-                  onToggleSources: () {
-                    setState(() => _sourcesOpen = !_sourcesOpen);
-                    _restartIdleTimer();
-                  },
+                  onToggleLanguages: () => _togglePanel(_Panel.languages),
                   fullScreen: window.isFullScreen,
                   onToggleFullScreen: _toggleFullScreen,
                 ),
@@ -910,11 +812,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   ),
                 ),
               if (playback != null &&
-                  !_sourcesOpen &&
-                  !_menuOpen &&
+                  _panel == null &&
                   !loading &&
-                  (_skipNow != null && !(phone && _controlsVisible) ||
-                      _canSuggest && premiere != null))
+                  _canSuggest &&
+                  premiere != null)
                 Positioned.fill(
                   child: SafeArea(
                     child: Padding(
@@ -934,40 +835,22 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         alignment: Alignment.bottomRight,
                         child: SingleChildScrollView(
                           reverse: true,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (_skipNow != null &&
-                                  !(phone && _controlsVisible))
-                                _SkipButton(
-                                  mobile: phone,
-                                  label: _skipNow!.label,
-                                  onPressed: _skipCurrentSegment,
-                                ),
-                              if (_canSuggest && premiere != null)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: Space.sm),
-                                  child: PremiereCard(
-                                    key: ValueKey((
-                                      premiere.episodeId,
-                                      premiere.kind,
-                                      autoplay,
-                                    )),
-                                    suggestion: premiere,
-                                    autoplay: autoplay,
-                                    onPlay: () => _playPremiere(premiere),
-                                    onCancel: () => setState(() {
-                                      if (premiere.kind ==
-                                          SuggestionKind.similar) {
-                                        _dismissed = true;
-                                      } else {
-                                        _declined = true;
-                                      }
-                                    }),
-                                  ),
-                                ),
-                            ],
+                          child: PremiereCard(
+                            key: ValueKey((
+                              premiere.episodeId,
+                              premiere.kind,
+                              autoplay,
+                            )),
+                            suggestion: premiere,
+                            autoplay: autoplay,
+                            onPlay: () => _playPremiere(premiere),
+                            onCancel: () => setState(() {
+                              if (premiere.kind == SuggestionKind.similar) {
+                                _dismissed = true;
+                              } else {
+                                _declined = true;
+                              }
+                            }),
                           ),
                         ),
                       ),
@@ -994,51 +877,56 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   icon: Icons.error_outline_rounded,
                   title: 'Lecture impossible',
                   message: error!,
-                  onRetry: item.isEmpty ? _prepare : _retryTranscode,
-                  retryLabel: item.isEmpty ? 'Réessayer' : 'Réessayer en HLS',
-                  onRestart: item.isEmpty ? null : () => open(Duration.zero),
-                  onChooseSource: versions.length > 1
-                      ? () => setState(() => _sourcesOpen = true)
-                      : null,
+                  onRetry: _prepare,
+                  onRestart: item.isEmpty
+                      ? null
+                      : () => _prepare(restart: true),
                   onBack: _leave,
                 ),
               if (finished &&
                   (!_canSuggest || premiere == null) &&
-                  !_sourcesOpen)
+                  _panel == null)
                 _PlayerMessage(
                   icon: Icons.check_rounded,
                   title: 'Lecture terminée',
                   message: title(item),
-                  onRestart: () => open(Duration.zero),
+                  onRestart: () => _prepare(restart: true),
                   onBack: _leave,
                 ),
-              if (_sourcesOpen &&
+              if (_panel != null &&
                   !loading &&
-                  (playback != null || versions.length > 1))
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: SourcePanel(
-                    play: playback,
-                    rows: versions,
-                    onClose: _closeSources,
-                    onVersion: (source) {
-                      _closeSources();
-                      _version(source, last);
-                    },
-                    onTrack: (type, index) {
-                      _closeSources();
-                      selectTrack(type, index);
-                    },
-                    onTranscode: () {
-                      _closeSources();
-                      open(
-                        last,
-                        force: !transcoding,
-                        sourceId: playback?.source['Id'],
-                        audio: playback?.audio,
-                        subtitle: playback?.subtitle,
-                      );
-                    },
+                  error == null &&
+                  playback != null)
+                SafeArea(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      phone ? 12 : 32,
+                      12,
+                      phone ? 12 : 32,
+                      PlayerControls.panelBottom(phone),
+                    ),
+                    child: Align(
+                      alignment: _panel == _Panel.languages
+                          ? Alignment.bottomRight
+                          : Alignment.bottomCenter,
+                      child: _panel == _Panel.languages
+                          ? LanguagePanel(
+                              play: playback!,
+                              onClose: _closePanel,
+                              onTrack: selectTrack,
+                            )
+                          : EpisodePanel(
+                              episodes: episodes
+                                  .where(
+                                    (e) =>
+                                        e.seasonNumber == episode?.seasonNumber,
+                                  )
+                                  .toList(),
+                              currentId: widget.episodeId,
+                              onSelect: _changeEpisode,
+                              onClose: _closePanel,
+                            ),
+                    ),
                   ),
                 ),
             ],
@@ -1060,9 +948,7 @@ class _PlayerMessage extends StatelessWidget {
     required this.title,
     required this.message,
     this.onRetry,
-    this.retryLabel = 'Réessayer',
     this.onRestart,
-    this.onChooseSource,
     this.onBack,
   });
 
@@ -1070,9 +956,7 @@ class _PlayerMessage extends StatelessWidget {
   final String title;
   final String message;
   final VoidCallback? onRetry;
-  final String retryLabel;
   final VoidCallback? onRestart;
-  final VoidCallback? onChooseSource;
   final VoidCallback? onBack;
 
   @override
@@ -1108,7 +992,7 @@ class _PlayerMessage extends StatelessWidget {
                   if (onRetry != null) ...[
                     const SizedBox(height: Space.lg),
                     ClayButton(
-                      label: retryLabel,
+                      label: 'Réessayer',
                       wrapLabel: true,
                       variant: ClayVariant.primary,
                       icon: Icons.refresh_rounded,
@@ -1121,14 +1005,6 @@ class _PlayerMessage extends StatelessWidget {
                       label: 'Lire depuis le début',
                       wrapLabel: true,
                       onPressed: onRestart,
-                    ),
-                  ],
-                  if (onChooseSource != null) ...[
-                    const SizedBox(height: Space.lg),
-                    ClayButton(
-                      label: 'Choisir une autre version',
-                      wrapLabel: true,
-                      onPressed: onChooseSource,
                     ),
                   ],
                   if (onBack != null) ...[
@@ -1147,108 +1023,4 @@ class _PlayerMessage extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Le bouton qui saute un générique.
-///
-/// Il apparaît **à droite et en bas**, là où l'œil ne suit pas l'action, et
-/// se décale au-dessus des commandes quand elles sont visibles : recouvrir la
-/// barre de progression au moment précis où l'on cherche à se déplacer serait
-/// le pire endroit possible.
-///
-/// Il propose, il n'agit pas de lui-même. Les bornes de chapitre sont parfois
-/// décalées de quelques secondes, et un lecteur qui saute tout seul au mauvais
-/// moment coûte plus de confiance qu'il n'en fait gagner.
-class _SkipButton extends StatelessWidget {
-  const _SkipButton({
-    required this.label,
-    required this.onPressed,
-    required this.mobile,
-  });
-
-  final String label;
-  final bool mobile;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-
-    if (mobile) {
-      return ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 48),
-        child: ClayButton(
-          label: label,
-          icon: Icons.fast_forward_rounded,
-          onPressed: onPressed,
-          wrapLabel: true,
-        ),
-      );
-    }
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: Motion.base,
-      curve: Motion.emphasized,
-      builder: (context, t, child) => Opacity(
-        opacity: t,
-        child: Transform.translate(
-          offset: Offset(0, (1 - t) * 12),
-          child: child,
-        ),
-      ),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          onTap: onPressed,
-          child: ClaySurface(
-            depth: Depth.floating,
-            color: p.surfaceHigh.withValues(alpha: 0.92),
-            borderRadius: Radii.rPill,
-            padding: const EdgeInsets.symmetric(
-              horizontal: Space.lg,
-              vertical: Space.sm,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.fast_forward_rounded, size: 18, color: p.accentGlow),
-                const SizedBox(width: Space.xs),
-                Flexible(
-                  child: Text(
-                    label,
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                ),
-                const SizedBox(width: Space.xs),
-                // Le raccourci est écrit sur le bouton : c'est le seul
-                // endroit où l'on peut l'apprendre au moment où il sert.
-                _Key(letter: 'S', palette: p),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Key extends StatelessWidget {
-  const _Key({required this.letter, required this.palette});
-
-  final String letter;
-  final AppPalette palette;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-    decoration: BoxDecoration(
-      borderRadius: Radii.rSm,
-      border: Border.all(color: palette.hairline),
-    ),
-    child: Text(
-      letter,
-      style: Theme.of(context).textTheme.labelSmall
-          ?.copyWith(color: palette.textLow),
-    ),
-  );
 }

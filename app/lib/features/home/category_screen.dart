@@ -5,10 +5,12 @@ class _HomePoster extends ConsumerWidget {
     required this.section,
     required this.initial,
     this.observe = false,
+    this.compact = false,
   });
   final HomeSection section;
   final AnimeCard initial;
   final bool observe;
+  final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -45,7 +47,7 @@ class _HomePoster extends ConsumerWidget {
         ? null
         : () => ref.read(markEpisodeWatchedProvider)(latest);
     final poster = PosterCard(
-      compact: AppShell.isPhone(context) && !observe,
+      compact: compact || AppShell.isPhone(context) && !observe,
       key: ValueKey((id, number)),
       card: card,
       badge: number == null ? null : 'ÉP. $number',
@@ -71,32 +73,46 @@ class _HomePoster extends ConsumerWidget {
 }
 
 class _SeeAll extends StatelessWidget {
-  const _SeeAll({required this.section});
+  const _SeeAll({required this.section, this.compact = false});
   final HomeSection section;
+  final bool compact;
 
   @override
-  Widget build(BuildContext context) => TextButton(
-    style: AppShell.isPhone(context)
-        ? TextButton.styleFrom(
-            foregroundColor: context.palette.galleryAccent,
-            textStyle: Theme.of(context).textTheme.labelMedium,
-            minimumSize: const Size(48, 48),
-            padding: const EdgeInsets.only(left: 8),
-            visualDensity: VisualDensity.standard,
-          )
-        : null,
-    onPressed: () => context.push(
+  Widget build(BuildContext context) {
+    void open() => context.push(
       '/home/category/${Uri.encodeComponent(section.key)}',
       extra: section,
-    ),
-    child: const Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text('Voir tout'),
-        Icon(Icons.chevron_right_rounded, size: 19),
-      ],
-    ),
-  );
+    );
+    if (compact) {
+      return IconButton(
+        tooltip: 'Voir tout · ${section.title}',
+        onPressed: open,
+        color: context.palette.galleryAccent,
+        alignment: Alignment.centerRight,
+        padding: EdgeInsets.zero,
+        icon: const Icon(Icons.chevron_right_rounded),
+      );
+    }
+    return TextButton(
+      style: AppShell.isPhone(context)
+          ? TextButton.styleFrom(
+              foregroundColor: context.palette.galleryAccent,
+              textStyle: Theme.of(context).textTheme.labelMedium,
+              minimumSize: const Size(48, 48),
+              padding: const EdgeInsets.only(left: 8),
+              visualDensity: VisualDensity.standard,
+            )
+          : null,
+      onPressed: open,
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('Voir tout'),
+          Icon(Icons.chevron_right_rounded, size: 19),
+        ],
+      ),
+    );
+  }
 }
 
 class CategoryScreen extends ConsumerStatefulWidget {
@@ -118,8 +134,21 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final category = MediaCategory.fromKey(keyName.split('_').first);
+    if (category != null && category.name == keyName) {
+      return _CategoryPage(key: ValueKey(category), category: category);
+    }
     final sections = ref.watch(homeSectionsProvider).valueOrNull;
-    final section = keyName == galleryDiscoveries
+    final section = keyName.endsWith('_because')
+        ? ref.watch(becauseWatchedProvider(category)) ??
+              HomeSection(key: keyName, title: widget.initial.title)
+        : category != null && keyName.endsWith('_all')
+        ? HomeSection(
+            key: keyName,
+            title: widget.initial.title,
+            items: ref.watch(categoryCardsProvider(category)),
+          )
+        : keyName == galleryDiscoveries
         ? ref.watch(
             AppShell.isPhone(context) ? forYouProvider : desktopForYouProvider,
           )
@@ -128,6 +157,9 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
                   ? widget.initial
                   : HomeSection(key: keyName, title: widget.initial.title));
     final episodes = switch (keyName) {
+      _ when category != null && keyName.endsWith('_resume') => ref.watch(
+        categoryResumeProvider(category),
+      ),
       'resume' =>
         ref.watch(continueWatchingProvider).valueOrNull ??
             const <ContinueWatchingItem>[],
@@ -210,8 +242,14 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
                 ),
               ),
               if (count == 0)
-                const SliverToBoxAdapter(
-                  child: Center(child: Text('Aucun épisode pour le moment.')),
+                SliverToBoxAdapter(
+                  child: Center(
+                    child: Text(
+                      episodes == null
+                          ? 'Aucune œuvre pour le moment.'
+                          : 'Aucun épisode pour le moment.',
+                    ),
+                  ),
                 ),
               const SliverToBoxAdapter(child: SizedBox(height: Space.xxxl)),
             ],

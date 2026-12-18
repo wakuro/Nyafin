@@ -8,11 +8,15 @@ Client natif Jellyfin en français pour les films, séries et animés. Nyafin re
 
 1. Saisissez l’adresse de base du serveur, par exemple `https://media.exemple.fr/jellyfin` ou `http://192.168.1.10:8096` sur votre réseau local. Retirez la partie `/web/index.html` éventuelle. Utilisez HTTPS pour une connexion distante.
 2. Connectez-vous avec votre compte Jellyfin. Nyafin garde le jeton de session dans le stockage sécurisé de l’appareil. Le mot de passe n’est pas enregistré.
-3. Choisissez une bibliothèque de l’accueil ou passez par **Explorer**. Les animés suivent le classement du serveur : films, séries ou bibliothèques mixtes. La recherche par titre s’ouvre aussi avec Ctrl+K ou ⌘K.
-4. Ouvrez une fiche pour lire la vidéo, changer de saison, ajouter un favori ou marquer le contenu vu. Pendant la lecture, touchez l’image puis le bouton de réglage pour choisir l’audio, les sous-titres ou demander un transcodage HLS (jusqu’à 8 Mbit/s). Le serveur doit autoriser le transcodage pour ce compte.
+3. Accédez à **Animés**, **Séries** et **Films** depuis la barre supérieure sur ordinateur ou depuis **Collection** sur téléphone. Chaque catégorie affiche ses reprises et ses recommandations selon l’historique disponible. La recherche par titre s’ouvre aussi avec Ctrl+K ou ⌘K.
+4. Ouvrez une fiche pour lire la vidéo, changer de saison, ajouter un favori ou marquer le contenu vu. Touchez l’image pour afficher les commandes. **Audio et sous-titres** change les pistes et **Épisodes** ouvre la saison en cours. Les boutons de saut suivent les segments et les chapitres nommés du serveur.
 5. Retrouvez vos favoris, statistiques et votre historique dans **Profil**. Pour actualiser les bibliothèques ou changer de serveur, ouvrez **Paramètres → Serveur Jellyfin**.
 
 Jellyfin conserve les favoris, la progression et le statut vu/non vu. Les listes personnelles (« À voir », « En pause », « Abandonné »), les goûts et les préférences de lecture restent sur cet appareil, par serveur et par compte. L’apparence et les animations sont communes aux profils de l’appareil.
+
+La lecture privilégie le fichier original compatible de meilleure définition. Si nécessaire, Nyafin demande à Jellyfin de conserver la vidéo en changeant de conteneur ou en convertissant le son. En dernier recours, le serveur peut réencoder la vidéo selon les droits du compte. Dans **Paramètres → Lecture**, choisissez la préférence VF ou VOSTFR.
+
+Les animés sont identifiés par la bibliothèque dédiée ou les métadonnées Jellyfin : genre ou étiquette explicite, identifiant de catalogue d’animés, ou animation de production japonaise. Dans une bibliothèque mixte, l’étiquette `Anime` permet de préciser le classement d’une œuvre.
 
 ## Compilation
 
@@ -38,6 +42,6 @@ La compilation démarre sur `main` quand les sources, ressources, tests, dépend
 
 ## Test d’intégration
 
-`test/server_test.dart` est optionnel. Il utilise un compte et une médiathèque de test dédiés : il modifie les favoris, le statut vu et la position. La bibliothèque contient un film « Lune » de plus de cinq minutes avec un sous-titre externe contenant « Bonjour », et une série de deux épisodes. Le test ouvre les flux direct et HLS avec libmpv, lit à partir de 30 secondes et contrôle la position enregistrée par Jellyfin.
+`test/server_test.dart` est optionnel. Il utilise un compte et une médiathèque de test dédiés : il modifie les favoris, le statut vu et la position. La bibliothèque contient un film MP4 H.264/AAC « Lune » de plus de cinq minutes avec un sous-titre externe contenant « Bonjour », et une série de deux épisodes. Le test ouvre le fichier original, le remux et le flux réencodé avec libmpv, lit à partir de 30 secondes et contrôle la position enregistrée par Jellyfin.
 
 Définir `JF_TEST_URL`, `JF_TEST_USER` et `JF_TEST_PASSWORD` dans l’environnement, rendre libmpv accessible au système puis lancer `flutter test test/server_test.dart`. Sans ces variables, utiliser `flutter test` pour les tests locaux d’interface, d’authentification et de lecture simulée.

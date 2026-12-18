@@ -7,7 +7,6 @@ class Episode {
     this.titleFr,
     this.thumbnailUrl,
     this.durationSeconds,
-    this.sourceCount = 0,
     this.progressSeconds,
     this.isCompleted = false,
     this.airDate,
@@ -34,8 +33,6 @@ class Episode {
   final String? stillImageUrl;
   final double? communityRating;
 
-  /// Nombre de versions disponibles sur le serveur.
-  final int sourceCount;
   final int? progressSeconds;
   final bool isCompleted;
 }

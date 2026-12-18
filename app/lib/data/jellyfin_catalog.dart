@@ -44,10 +44,54 @@ class JellyfinCatalog {
   final String profileKey;
   final void Function() refresh;
   static const fields =
-      'Overview,Genres,OriginalTitle,RecursiveItemCount,DateCreated';
+      'Overview,Genres,OriginalTitle,RecursiveItemCount,DateCreated,Tags,ProductionLocations,ProviderIds';
   final _states = <String, UserAnimeState>{};
-  final _versions = <String, List<String>>{};
-  List<String> versions(String id) => _versions[id] ?? const [];
+  final _series = <String>{};
+
+  // Un film animé reste un film pour la lecture. La rubrique est déterminée
+  // séparément, uniquement à partir des informations fournies par Jellyfin.
+  static final _animeLibrary = RegExp(
+    r'^(?:(?:mes|my|films?|séries?|series|movies?|tv)\s+)?anim[ée]s?(?:\s+(?:films?|séries?|series|movies?|tv|vf|vostfr))?$',
+    caseSensitive: false,
+  );
+
+  static bool _anime(Json item, List<String> genres) {
+    final labels = {
+      ...genres,
+      ...List<String>.from(item['Tags'] ?? []),
+    }.map((s) => s.trim().toLowerCase()).toSet();
+    if (labels.any(
+      const {
+        'anime',
+        'animé',
+        'animes',
+        'animés',
+        'animation japonaise',
+      }.contains,
+    )) {
+      return true;
+    }
+    final providers = item['ProviderIds'] as Map?;
+    if (providers != null &&
+        providers.keys.any(
+          (key) => const {
+            'anidb',
+            'anilist',
+            'myanimelist',
+          }.contains(key.toString().toLowerCase()),
+        )) {
+      return true;
+    }
+    return labels.contains('animation') &&
+        (item['ProductionLocations'] as List? ?? []).whereType<String>().any(
+          (country) => const {
+            'jp',
+            'japan',
+            'japon',
+            '日本',
+          }.contains(country.trim().toLowerCase()),
+        );
+  }
 
   String? _image(Json item, String kind, {String? id, String? tag}) {
     tag ??= kind == 'Backdrop'
@@ -66,8 +110,10 @@ class JellyfinCatalog {
         .toString();
   }
 
-  AnimeCard card(Json item) {
+  AnimeCard card(Json item, {bool animeLibrary = false}) {
     final movie = item['Type'] == 'Movie';
+    if (item['Type'] == 'Series') _series.add(item['Id']);
+    final genres = List<String>.from(item['Genres'] ?? []);
     return AnimeCard(
       id: item['Id'],
       canonicalTitle: title(item),
@@ -80,7 +126,8 @@ class JellyfinCatalog {
       seasonYear: item['ProductionYear'],
       averageScore: (item['CommunityRating'] as num?)?.toDouble(),
       synopsis: item['Overview'],
-      genres: List<String>.from(item['Genres'] ?? []),
+      genres: genres,
+      isAnime: animeLibrary || _anime(item, genres),
       episodeCount: movie ? null : item['RecursiveItemCount'],
       durationMinutes: fromTicks(item['RunTimeTicks']).inMinutes,
     );
@@ -102,34 +149,57 @@ class JellyfinCatalog {
     return list;
   }
 
+  // Trois bibliothèques au plus en vol ; les pages d'une même bibliothèque
+  // restent séquentielles et l'ordre d'affichage est celui de UserViews.
+  Future<List<List<Json>>> _libraries(List<Json> views) async {
+    final results = List<List<Json>>.filled(views.length, const []);
+    var next = 0;
+    Future<void> worker() async {
+      while (next < views.length) {
+        final index = next++;
+        results[index] = await _pages('Items', {
+          'parentId': views[index]['Id'],
+          'recursive': true,
+          'includeItemTypes': 'Movie,Series',
+          'fields': fields,
+          'sortBy': 'DateCreated',
+          'sortOrder': 'Descending',
+        });
+      }
+    }
+
+    await Future.wait([for (final _ in views.take(3)) worker()]);
+    return results;
+  }
+
   Future<Shelf> shelf() async {
-    final views = items(await api.get('UserViews')).where(
-      (v) => [
-        null,
-        '',
-        'mixed',
-        'movies',
-        'tvshows',
-      ].contains(v['CollectionType']?.toLowerCase()),
-    );
+    final views = items(await api.get('UserViews'))
+        .where(
+          (v) => [
+            null,
+            '',
+            'mixed',
+            'movies',
+            'tvshows',
+          ].contains(v['CollectionType']?.toLowerCase()),
+        )
+        .toList();
     final prefs = await SharedPreferences.getInstance();
     final cards = <String, AnimeCard>{};
     final states = <String, UserAnimeState>{};
     final viewing = <String, Viewing>{};
     final sections = <HomeSection>[];
-    for (final view in views) {
-      final videos = await _pages('Items', {
-        'parentId': view['Id'],
-        'recursive': true,
-        'includeItemTypes': 'Movie,Series',
-        'fields': fields,
-        'sortBy': 'DateCreated',
-        'sortOrder': 'Descending',
-      });
+    final libraries = await _libraries(views);
+    for (final (index, view) in views.indexed) {
+      final videos = libraries[index];
+      final dedicated = _animeLibrary.hasMatch(view['Name'].toString().trim());
       final group = <AnimeCard>[];
       for (final v in videos) {
         if (!['Movie', 'Series'].contains(v['Type'])) continue;
-        final c = card(v);
+        final c = card(
+          v,
+          animeLibrary: dedicated || cards[v['Id']]?.isAnime == true,
+        );
         cards[c.id] = c;
         group.add(c);
         final user = v['UserData'] ?? <String, dynamic>{};
@@ -194,20 +264,28 @@ class JellyfinCatalog {
   }
 
   Future<Anime> detail(String id) async {
-    final item = await api.get('Items/$id') as Json;
+    Future<List<Json>> loadEpisodes() => _pages('Shows/$id/Episodes', {
+      'isMissing': false,
+      'fields': 'Overview',
+    });
+    late final Json item;
+    List<Json>? loaded;
+    await Future.wait<void>([
+      api.get('Items/$id').then((value) {
+        item = value as Json;
+      }),
+      if (_series.contains(id))
+        loadEpisodes().then((rows) {
+          loaded = rows;
+        }),
+    ]);
     final c = card(item);
-    final rows = c.isMovie
-        ? [item]
-        : await _pages('Shows/$id/Episodes', {
-            'isMissing': false,
-            'fields': 'Overview,MediaSources',
-          });
+    final rows = c.isMovie ? [item] : loaded ?? await loadEpisodes();
     final episodes = <Episode>[];
     final seasons = <int, List<Json>>{};
     for (final row in rows) {
       final season = row['ParentIndexNumber'] as int? ?? 1;
       final group = seasons.putIfAbsent(season, () => [])..add(row);
-      final sources = (row['MediaSources'] as List? ?? []).whereType<Json>();
       final primary = _image(row, 'Primary');
       episodes.add(
         Episode(
@@ -221,16 +299,11 @@ class JellyfinCatalog {
           communityRating: (row['CommunityRating'] as num?)?.toDouble(),
           airDate: DateTime.tryParse(row['PremiereDate'] ?? ''),
           durationSeconds: fromTicks(row['RunTimeTicks']).inSeconds,
-          sourceCount: sources.isEmpty ? 1 : sources.length,
           isCompleted: watched(row),
           progressSeconds: fromTicks(position(row)).inSeconds,
         ),
       );
     }
-    _versions[id] = [
-      for (final s in (item['MediaStreams'] as List? ?? []))
-        if (s['Type'] == 'Audio') s['DisplayTitle'] ?? s['Language'] ?? 'Audio',
-    ];
     return Anime(
       id: id,
       canonicalTitle: c.canonicalTitle,

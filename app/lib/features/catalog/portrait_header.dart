@@ -45,11 +45,6 @@ class _PortraitHeader extends ConsumerWidget {
         card.episodeCount ??
         detail?.episodes.length;
     final resume = header.resume;
-    // Les versions en cache sont celles de l'épisode que le bouton va ouvrir.
-    final versions =
-        !header.film && header.prepare && resume != null && detail != null
-        ? ref.watch(filmVersionsProvider((detail, resume))).valueOrNull
-        : null;
     final meta = [
       if (year != null && year > 0) '$year',
       ...header.genres
@@ -57,8 +52,6 @@ class _PortraitHeader extends ConsumerWidget {
           .where((g) => g.isNotEmpty && g.toLowerCase() != 'animation')
           .take(1),
       if (count != null && count > 0) _episodeCount(count),
-      if (versions != null)
-        ..._distinctLabels(versions.map((v) => v.split(' · ').first)),
     ].join(' · ');
     return Stack(
       children: [
@@ -149,11 +142,6 @@ class _PortraitHeader extends ConsumerWidget {
               ],
               const SizedBox(height: 20),
               _PortraitActions(header),
-              if (header.film &&
-                  resume != null &&
-                  header.prepare &&
-                  detail != null)
-                _FilmVersions(detail, resume),
               if (synopsis?.trim() case final text? when text.isNotEmpty) ...[
                 const SizedBox(height: Space.sm),
                 _Synopsis(text: text, portrait: true),
@@ -290,15 +278,6 @@ class _PortraitActions extends StatelessWidget {
               library,
             ],
           ),
-        if (header.film && resume != null) ...[
-          const SizedBox(height: Space.sm),
-          ClayButton(
-            icon: Icons.tune_rounded,
-            label: 'Choisir la version',
-            wrapLabel: true,
-            onPressed: () => context.push('$player&sources=1'),
-          ),
-        ],
       ],
     );
   }

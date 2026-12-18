@@ -49,7 +49,6 @@ final routerProvider = Provider<GoRouter>((ref) {
           key: ValueKey(state.pathParameters['episodeId']),
           episodeId: state.pathParameters['episodeId']!,
           animeId: state.uri.queryParameters['animeId'],
-          openSources: state.uri.queryParameters['sources'] == '1',
           restart: state.uri.queryParameters['restart'] == '1',
         ),
       ),

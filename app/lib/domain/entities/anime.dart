@@ -35,6 +35,18 @@ String? ratingLabel(double? value) {
 
 enum WatchStatus { watching, planToWatch, completed, dropped, onHold }
 
+enum MediaCategory {
+  anime('Animés'),
+  series('Séries'),
+  movies('Films');
+
+  const MediaCategory(this.label);
+  final String label;
+
+  static MediaCategory? fromKey(String? key) =>
+      values.where((category) => category.name == key).firstOrNull;
+}
+
 WatchStatus watchStatusFromWire(String value) => switch (value) {
   'watching' => WatchStatus.watching,
   'plan_to_watch' => WatchStatus.planToWatch,
@@ -74,6 +86,7 @@ class AnimeCard {
     this.synopsis,
     this.genres = const [],
     this.episodeCount,
+    this.isAnime = false,
   });
 
   final String id;
@@ -104,6 +117,12 @@ class AnimeCard {
   final int? episodeCount;
 
   bool get isMovie => isMovieKind(kind);
+  final bool isAnime;
+  MediaCategory get category => isAnime
+      ? MediaCategory.anime
+      : isMovie
+      ? MediaCategory.movies
+      : MediaCategory.series;
 
   String get displayTitle {
     final fr = titleFr;
