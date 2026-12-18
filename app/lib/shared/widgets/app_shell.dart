@@ -259,8 +259,10 @@ class _AppShellState extends ConsumerState<AppShell> {
         child: Scaffold(
           backgroundColor: context.palette.canvas,
           bottomNavigationBar:
-              phone && !detail && MediaQuery.viewInsetsOf(context).bottom == 0
-              ? _PhoneTabs(location: category == null ? location : '/browse')
+              phone && MediaQuery.viewInsetsOf(context).bottom == 0
+              ? _PhoneTabs(
+                  location: category != null || detail ? '/browse' : location,
+                )
               : null,
           body: AnnotatedRegion<SystemUiOverlayStyle>(
             value: p.isDark
@@ -529,8 +531,11 @@ class _NavBar extends ConsumerWidget {
     final immersive =
         p.isDark &&
         !condensed &&
-        MediaCategory.fromKey(Uri.parse(location).pathSegments.lastOrNull) !=
-            null;
+        (location.startsWith('/catalog/') ||
+            MediaCategory.fromKey(
+                  Uri.parse(location).pathSegments.lastOrNull,
+                ) !=
+                null);
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final wide = width >= 1024 && scale <= 1.5;
     final spare = width - _tabsWidth(context);

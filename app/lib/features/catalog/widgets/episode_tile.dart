@@ -53,6 +53,7 @@ class EpisodeTile extends StatelessWidget {
     required this.tone,
     this.progress,
     this.inRail = false,
+    this.compactRow = false,
   });
 
   final Episode episode;
@@ -60,6 +61,7 @@ class EpisodeTile extends StatelessWidget {
   final UserEpisodeProgress? progress;
   final Color tone;
   final bool inRail;
+  final bool compactRow;
 
   static double railExtentFor(double width, double scale) =>
       width * .6 + Space.md + 80 * scale.clamp(1, double.infinity);
@@ -96,6 +98,65 @@ class EpisodeTile extends StatelessWidget {
     final fraction = (duration != null && duration > 0 && pr != null)
         ? (pr.progressSeconds / duration).clamp(0.0, 1.0)
         : 0.0;
+
+    if (compactRow) {
+      final title = e.titleFr ?? e.title;
+      return ClayTappable(
+        onTap: onPlay,
+        hoverLift: 0,
+        builder: (_, hovered, pressed) => Row(
+          spacing: Space.sm,
+          children: [
+            SizedBox(
+              width: (MediaQuery.sizeOf(context).width * .31).clamp(84, 150),
+              child: ClipRRect(
+                borderRadius: Radii.rSm,
+                child: AspectRatio(
+                  aspectRatio: MediaRatio.thumbnail,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      _EpisodeImage(e, tone),
+                      if (fraction > 0 && !watched)
+                        Align(
+                          alignment: Alignment.bottomCenter,
+                          child: ClayProgressBar(value: fraction, height: 4),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: Space.xxs,
+                children: [
+                  Text(
+                    'Épisode ${e.episodeNumber}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  if (title != null && title.isNotEmpty)
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Icon(
+              watched ? Icons.check_rounded : Icons.play_arrow_rounded,
+              semanticLabel: watched ? 'Vu' : 'Lire',
+              color: hovered || pressed ? p.galleryAccent : p.textHigh,
+            ),
+          ],
+        ),
+      );
+    }
 
     if (inRail) {
       final title = e.titleFr ?? e.title;

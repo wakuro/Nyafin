@@ -2,7 +2,7 @@ part of 'catalog_screen.dart';
 
 const _portraitGutter = 20.0;
 
-class _PortraitHeader extends ConsumerWidget {
+class _PortraitHeader extends StatelessWidget {
   const _PortraitHeader({required this.header, this.logo, this.synopsis});
 
   final _Header header;
@@ -10,28 +10,18 @@ class _PortraitHeader extends ConsumerWidget {
   final String? synopsis;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final p = context.palette;
     final theme = Theme.of(context);
     final size = MediaQuery.sizeOf(context);
-    final height = (size.width * 1.11).clamp(
-      300.0,
-      size.height.clamp(600, 960) * .52,
+    final height = (size.width * .91).clamp(
+      272.0,
+      size.height.clamp(600, 960) * .46,
     );
     final banner = header.bannerUrl?.trim();
     final hasBanner = banner != null && banner.isNotEmpty;
     final detail = header.detail;
-    final card =
-        header.fallbackCard ??
-        AnimeCard(
-          id: header.animeId,
-          canonicalTitle: header.title,
-          kind: detail!.kind,
-          status: detail.status,
-          coverImageUrl: header.coverUrl,
-          bannerImageUrl: banner,
-          logoImageUrl: detail.logoImageUrl,
-        );
+    final card = header.fallbackCard;
     final title = Text(
       header.title,
       style: theme.textTheme.displaySmall?.copyWith(
@@ -39,97 +29,89 @@ class _PortraitHeader extends ConsumerWidget {
       ),
       textAlign: TextAlign.center,
     );
-    final year = detail?.seasonYear ?? card.seasonYear;
-    final count =
-        detail?.numberOfEpisodes ??
-        card.episodeCount ??
-        detail?.episodes.length;
     final resume = header.resume;
-    final meta = [
-      if (year != null && year > 0) '$year',
-      ...header.genres
-          .map(genreLabel)
-          .where((g) => g.isNotEmpty && g.toLowerCase() != 'animation')
-          .take(1),
-      if (count != null && count > 0) _episodeCount(count),
-    ].join(' · ');
-    return Stack(
-      children: [
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          height: height,
-          child: AnimeContextMenu(
-            card: card,
-            episodeId: resume?.id,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Positioned.fill(
-                  bottom: 2,
-                  child: SmartImage(
-                    url: hasBanner ? banner : header.coverUrl,
-                    backdrop: hasBanner,
-                    tone: header.tone,
-                    alignment: Alignment.topCenter,
+    final meta = header.summary;
+    final hasArt = hasBanner || (header.coverUrl?.isNotEmpty ?? false);
+    return AnimeContextMenu(
+      card: card,
+      episodeId: resume?.id,
+      child: Stack(
+        children: [
+          if (hasArt)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: height,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Positioned.fill(
+                    bottom: 2,
+                    child: SmartImage(
+                      url: hasBanner ? banner : header.coverUrl,
+                      backdrop: hasBanner,
+                      tone: header.tone,
+                      alignment: header.film
+                          ? Alignment.topCenter
+                          : const Alignment(.32, -1),
+                    ),
                   ),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: const [0, .24, .47, .69, .86, .98],
+                        colors: [
+                          p.canvas.withValues(alpha: .56),
+                          p.canvas.withValues(alpha: .05),
+                          p.canvas.withValues(alpha: 0),
+                          p.canvas.withValues(alpha: .55),
+                          p.canvas.withValues(alpha: .8),
+                          p.canvas,
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: _portraitGutter),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: hasArt
+                      ? height * .62
+                      : MediaQuery.paddingOf(context).top + Space.xxxl,
                 ),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: const [0, .24, .47, .69, .86, .98],
-                      colors: [
-                        p.canvas.withValues(alpha: .56),
-                        p.canvas.withValues(alpha: .05),
-                        p.canvas.withValues(alpha: 0),
-                        p.canvas.withValues(alpha: .55),
-                        p.canvas.withValues(alpha: .8),
-                        p.canvas,
-                      ],
+                Semantics(
+                  header: true,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 56),
+                    child: Center(
+                      child: logo == null || logo!.isEmpty
+                          ? title
+                          : Image.network(
+                              logo!,
+                              headers: ArtworkScope.headersFor(context, logo!),
+                              width: size.width * .62,
+                              height: 62,
+                              fit: BoxFit.contain,
+                              semanticLabel: header.title,
+                              filterQuality: FilterQuality.high,
+                              cacheWidth: 1240,
+                              frameBuilder: (_, child, frame, sync) =>
+                                  frame == null && !sync ? title : child,
+                              errorBuilder: (_, _, _) => title,
+                            ),
                     ),
                   ),
                 ),
-              ],
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: _portraitGutter),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(height: height * .645),
-              Semantics(
-                header: true,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 70),
-                  child: Center(
-                    child: logo == null || logo!.isEmpty
-                        ? title
-                        : Image.network(
-                            logo!,
-                            headers: ArtworkScope.headersFor(context, logo!),
-                            width: size.width * .7,
-                            height: 70,
-                            fit: BoxFit.contain,
-                            semanticLabel: header.title,
-                            filterQuality: FilterQuality.high,
-                            cacheWidth: 1240,
-                            frameBuilder: (_, child, frame, sync) =>
-                                frame == null && !sync ? title : child,
-                            errorBuilder: (_, _, _) => title,
-                          ),
-                  ),
-                ),
-              ),
-              if (header.film || meta.isNotEmpty) ...[
-                const SizedBox(height: Space.xs),
-                if (header.film)
-                  Center(child: _FilmMeta(detail, card))
-                else
+                if (meta.isNotEmpty) ...[
+                  const SizedBox(height: Space.xs),
                   Text(
                     meta,
                     textAlign: TextAlign.center,
@@ -139,54 +121,46 @@ class _PortraitHeader extends ConsumerWidget {
                       color: p.textHigh,
                     ),
                   ),
-              ],
-              const SizedBox(height: 20),
-              _PortraitActions(header),
-              if (synopsis?.trim() case final text? when text.isNotEmpty) ...[
+                ],
                 const SizedBox(height: Space.sm),
-                _Synopsis(text: text, portrait: true),
-              ],
-            ],
-          ),
-        ),
-        SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(Space.md, Space.xs, Space.md, 0),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                _OverlayButton(
-                  icon: Icons.arrow_back_ios_new_rounded,
-                  tooltip: 'Retour',
-                  onPressed: () => pageBack(context),
-                ),
-                Builder(
-                  builder: (anchor) => _OverlayButton(
-                    icon: Icons.more_horiz_rounded,
-                    tooltip: 'Plus d’options',
-                    onPressed: () {
-                      final box = anchor.findRenderObject()! as RenderBox;
-                      showContextMenu(
-                        context: context,
-                        globalPosition: box.localToGlobal(
-                          box.size.bottomRight(Offset.zero),
-                        ),
-                        entries: buildAnimeMenu(
-                          context,
-                          ref,
-                          card: card,
-                          episodeId: resume?.id,
-                        ),
-                      );
-                    },
-                  ),
-                ),
+                _PortraitActions(header),
+                if (synopsis?.trim() case final text? when text.isNotEmpty) ...[
+                  const SizedBox(height: Space.sm),
+                  _Synopsis(text: text, portrait: true),
+                ],
+                if (detail != null)
+                  _Directors(detail.directors, centered: true),
               ],
             ),
           ),
-        ),
-      ],
+          SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Space.md,
+                Space.xs,
+                Space.md,
+                0,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _OverlayButton(
+                    icon: Icons.arrow_back_ios_new_rounded,
+                    tooltip: 'Retour',
+                    onPressed: () => pageBack(context),
+                  ),
+                  _OverlayButton(
+                    icon: Icons.search_rounded,
+                    tooltip: 'Rechercher',
+                    onPressed: () => showSearchOverlay(context),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -231,7 +205,10 @@ class _PortraitActions extends StatelessWidget {
     final p = context.palette;
     final resume = header.resume;
     final verb = (header.resumeProgress ?? 0) > 0 ? 'Reprendre' : 'Lire';
-    final label = header.film
+    final label =
+        header.hasTrailer && (!header.film || (header.resumeProgress ?? 0) > 0)
+        ? verb
+        : header.film
         ? '$verb le film'
         : resume == null
         ? verb
@@ -240,7 +217,7 @@ class _PortraitActions extends StatelessWidget {
     final play = FilledButton.icon(
       style: FilledButton.styleFrom(
         backgroundColor: p.galleryAccent,
-        minimumSize: const Size(0, 50),
+        minimumSize: const Size(0, 44),
         visualDensity: VisualDensity.standard,
         padding: const EdgeInsets.symmetric(
           horizontal: Space.xs,
@@ -249,11 +226,11 @@ class _PortraitActions extends StatelessWidget {
         textStyle: const TextStyle(
           fontFamily: 'Inter',
           fontWeight: FontWeight.w700,
-          fontSize: 16,
+          fontSize: 14,
           letterSpacing: -.4,
         ),
       ),
-      icon: const Icon(Icons.play_arrow_rounded, size: 24),
+      icon: const Icon(Icons.play_arrow_rounded, size: 19),
       label: Text(label, textAlign: TextAlign.center),
       onPressed: resume == null ? null : () => context.push(player),
     );
@@ -261,20 +238,35 @@ class _PortraitActions extends StatelessWidget {
       animeId: header.animeId,
       state: header.state,
       separateIcons: true,
+      bookmarkOnly: header.hasTrailer,
     );
-    final stack = MediaQuery.textScalerOf(context).scale(16) > 20;
+    final trailer = header.hasTrailer
+        ? TrailerButton(header.detail!, compact: true)
+        : null;
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final stack =
+        scale > 1.25 ||
+        (trailer != null && MediaQuery.sizeOf(context).width < 372 * scale);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (stack) ...[
           play,
           const SizedBox(height: Space.xs),
-          Center(child: library),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: Space.xs,
+            children: [?trailer, library],
+          ),
         ] else
           Row(
             children: [
               Expanded(child: play),
-              const SizedBox(width: 10),
+              if (trailer != null) ...[
+                const SizedBox(width: Space.xs),
+                trailer,
+              ],
+              const SizedBox(width: Space.xs),
               library,
             ],
           ),
@@ -292,9 +284,9 @@ extension on _Header {
     final labels = titles.skip(1).toList();
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        _portraitGutter,
-        film ? Space.lg : Space.xxxl,
-        _portraitGutter,
+        portrait ? _portraitGutter : _gutter(context),
+        Space.xl,
+        portrait ? _portraitGutter : _gutter(context),
         0,
       ),
       child: Column(
@@ -315,7 +307,10 @@ extension on _Header {
               '${(watched / 60).ceil()} min de visionnage',
               style: text.bodySmall,
             ),
-          if (!film) _MetaRow(detail: detail, card: fallbackCard),
+          if (film)
+            _FilmMeta(detail, fallbackCard)
+          else
+            _MetaRow(detail: detail, card: fallbackCard),
           if (genres.isNotEmpty) _genreLinks(context),
           if (film && detail != null) _FilmCredits(detail!),
         ],

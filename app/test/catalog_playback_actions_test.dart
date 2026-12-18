@@ -89,6 +89,8 @@ void main() {
       expect(find.text('Lire le film'), findsOneWidget);
       expect(find.text('Dans le même univers'), findsOneWidget);
       expect(find.text('Soleil'), findsOneWidget);
+      expect(find.text('Bande-annonce'), findsNothing);
+      expect(find.text('Distribution'), findsNothing);
       expect(find.textContaining('Choisir la version'), findsNothing);
     });
 

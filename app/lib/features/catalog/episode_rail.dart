@@ -2,42 +2,74 @@ part of 'catalog_screen.dart';
 
 String _episodeCount(int count) => '$count épisode${count > 1 ? 's' : ''}';
 
+enum _EpisodeView {
+  compact('Liste compacte'),
+  detailed('Détails'),
+  rail('Carrousel');
+
+  const _EpisodeView(this.label);
+  final String label;
+}
+
 class _EpisodeViewButton extends StatelessWidget {
   const _EpisodeViewButton({
     required this.count,
-    required this.rail,
-    required this.onPressed,
+    required this.view,
+    required this.onSelected,
   });
 
   final int count;
-  final bool rail;
-  final VoidCallback onPressed;
+  final _EpisodeView view;
+  final ValueChanged<_EpisodeView> onSelected;
 
   @override
-  Widget build(BuildContext context) => TextButton(
-    onPressed: onPressed,
-    style: TextButton.styleFrom(
-      foregroundColor: context.palette.galleryAccent,
-      padding: EdgeInsets.zero,
+  Widget build(BuildContext context) => MenuAnchor(
+    style: MenuStyle(
+      backgroundColor: WidgetStatePropertyAll(context.palette.surfaceHigh),
+      shape: const WidgetStatePropertyAll(
+        RoundedRectangleBorder(borderRadius: Radii.rMd),
+      ),
     ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(
-          child: Text(
-            _episodeCount(count),
-            semanticsLabel: rail
-                ? 'Voir les ${_episodeCount(count)} en détail'
-                : 'Afficher le rail',
-            style: Theme.of(context).textTheme.titleSmall
-                ?.copyWith(color: context.palette.galleryAccent),
+    menuChildren: [
+      for (final option in _EpisodeView.values)
+        MenuItemButton(
+          onPressed: () => onSelected(option),
+          leadingIcon: Icon(
+            option == view
+                ? Icons.radio_button_checked_rounded
+                : Icons.radio_button_unchecked_rounded,
+            size: 16,
           ),
+          child: Semantics(selected: option == view, child: Text(option.label)),
         ),
-        Icon(
-          rail ? Icons.chevron_right_rounded : Icons.expand_less_rounded,
-          size: 20,
-        ),
-      ],
+    ],
+    builder: (context, controller, _) => TextButton(
+      onPressed: () =>
+          controller.isOpen ? controller.close() : controller.open(),
+      style: TextButton.styleFrom(
+        foregroundColor: context.palette.galleryAccent,
+        padding: EdgeInsets.zero,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              _episodeCount(count),
+              semanticsLabel:
+                  '${_episodeCount(count)} · Modifier l’affichage : ${view.label}',
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(color: context.palette.galleryAccent),
+            ),
+          ),
+          Icon(
+            controller.isOpen
+                ? Icons.expand_less_rounded
+                : Icons.expand_more_rounded,
+            size: 20,
+          ),
+        ],
+      ),
     ),
   );
 }

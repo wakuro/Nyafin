@@ -16,22 +16,24 @@ import '../../shared/widgets/nyanim_state.dart';
 import '../../shared/widgets/media/poster_card.dart';
 import '../../shared/widgets/media/smart_image.dart';
 import '../../shared/widgets/media/artwork_scope.dart';
-import '../../shared/widgets/menu/context_menu.dart';
 import '../../shared/widgets/spatial/spatial_stage.dart';
 import '../home/home_controller.dart' show heroTasteProvider;
 import '../home/widgets/home_rail.dart';
 import '../home/widgets/ranked_poster.dart';
 import '../search/browse_index.dart';
+import '../search/search_overlay.dart';
 import 'catalog_controller.dart';
 import 'menus/anime_menu.dart';
 import 'menus/episode_menu.dart';
 import 'similar_films.dart';
 import 'widgets/episode_tile.dart';
 import 'widgets/library_action.dart';
+import 'widgets/trailer_button.dart';
 
 part 'film_details.dart';
 part 'portrait_header.dart';
 part 'episode_rail.dart';
+part 'credits.dart';
 
 /// La fiche d'un film ou d'une série.
 class CatalogScreen extends ConsumerStatefulWidget {
@@ -53,7 +55,7 @@ class CatalogScreen extends ConsumerStatefulWidget {
 class _CatalogScreenState extends ConsumerState<CatalogScreen> {
   int? _season;
   int? _range;
-  bool _detailedEpisodes = false;
+  _EpisodeView _episodeView = _EpisodeView.compact;
   bool _playRequested = false;
 
   void _retry() {
@@ -196,7 +198,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                     (end == null || e.episodeNumber < end),
               )
               .toList();
-    final resume = _range != null || (portrait && _season != null)
+    final resume = _range != null || _season != null
         ? _nextEpisode(episodes, progress)
         : overallResume;
     if (widget.autoplay &&
@@ -230,14 +232,26 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       coverUrl: cover,
       tone: tone,
       detail: detail,
-      fallbackCard: cached,
+      fallbackCard:
+          cached ??
+          AnimeCard(
+            id: widget.animeId,
+            canonicalTitle: title,
+            kind: detail!.kind,
+            status: detail.status,
+            isAnime: detail.isAnime,
+            bannerImageUrl: banner,
+            coverImageUrl: cover,
+            logoImageUrl: detail.logoImageUrl,
+          ),
       state: state,
       resume: resume,
       resumeProgress: resume == null
           ? null
           : progress[resume.id]?.progressSeconds,
     );
-    final rail = portrait && !_detailedEpisodes;
+    final rail = portrait && _episodeView == _EpisodeView.rail;
+    final compactRows = portrait && _episodeView == _EpisodeView.compact;
     Widget tile(int i) {
       final episode = episodes[i];
       return EpisodeContextMenu(
@@ -247,6 +261,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
         siblings: episodes,
         child: EpisodeTile(
           inRail: rail,
+          compactRow: compactRows,
           episode: episode,
           progress: progress[episode.id],
           tone: tone,
@@ -279,6 +294,14 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
       scrollCacheExtent: const ScrollCacheExtent.pixels(480),
       slivers: [
         SliverToBoxAdapter(child: header),
+        if (detail != null && detail.cast.isNotEmpty)
+          SliverToBoxAdapter(
+            child: _CastRail(
+              detail.cast,
+              portrait: portrait,
+              animated: detail.isAnime || cached?.isAnime == true,
+            ),
+          ),
         if (!portrait && links.isNotEmpty)
           SliverToBoxAdapter(child: _RelatedTitles(links)),
         if (failed && allEpisodes.isEmpty)
@@ -339,8 +362,8 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                   if (episodes.isNotEmpty && portrait)
                     _EpisodeViewButton(
                       count: episodes.length,
-                      rail: rail,
-                      onPressed: () => setState(() => _detailedEpisodes = rail),
+                      view: _episodeView,
+                      onSelected: (view) => setState(() => _episodeView = view),
                     )
                   else if (episodes.isNotEmpty)
                     Text(
@@ -398,7 +421,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
                       EpisodeTile.extentFor(tileWidth) +
                       EpisodeTile.captionExtent *
                           (scale - 1).clamp(0, double.infinity);
-                  if (columns == 1) {
+                  if (columns == 1 || compactRows) {
                     return SliverList.separated(
                       itemCount: episodes.length,
                       itemBuilder: (_, i) => tile(i),
@@ -420,11 +443,12 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen> {
             ),
         ],
         if (failed && allEpisodes.isNotEmpty) SliverToBoxAdapter(child: retry),
-        if (portrait) SliverToBoxAdapter(child: header.additionalInfo(context)),
         if (portrait && links.isNotEmpty)
           SliverToBoxAdapter(child: _RelatedTitles(links)),
         if (isMovie && detail != null && !widget.autoplay)
           SliverToBoxAdapter(child: _SimilarFilms(detail, links)),
+        if (detail != null)
+          SliverToBoxAdapter(child: header.additionalInfo(context)),
         SliverToBoxAdapter(
           child: SizedBox(
             height:
@@ -547,10 +571,8 @@ int defaultSeason({
 
 /// Le sélecteur de saison.
 ///
-/// Un menu déroulant plutôt qu'une rangée de puces : une œuvre à dix
-/// saisons (ou dont l'une s'appelle « OAV » — un OAV n'est pas une œuvre à
-/// part, c'est une saison comme une autre) transformerait une rangée de
-/// puces en second bandeau de navigation. Les titres viennent du serveur
+/// Les saisons courtes sont accessibles en un geste. Un menu prend le relais
+/// pour les séries longues et les titres à rallonge. Les noms viennent du serveur
 /// tels quels : « Saison 2 » n'est qu'un repli si l'ingestion n'a rien
 /// nommé.
 class _SeasonSelector extends StatelessWidget {
@@ -580,6 +602,21 @@ class _SeasonSelector extends StatelessWidget {
     );
     if (portrait && seasons.length == 1) {
       return Semantics(header: true, child: title);
+    }
+    if (seasons.length <= (portrait ? 2 : 5) &&
+        seasons.every((s) => s.displayTitle.length <= 16)) {
+      return Wrap(
+        spacing: Space.xs,
+        runSpacing: Space.xs,
+        children: [
+          for (final s in seasons)
+            ClayChip(
+              label: s.displayTitle,
+              selected: s.seasonNumber == active,
+              onTap: () => onSelected(s.seasonNumber),
+            ),
+        ],
+      );
     }
 
     return MenuAnchor(
@@ -678,21 +715,45 @@ class _Header extends StatelessWidget {
   final bool continuous;
   final bool film;
   final Anime? detail;
-  final AnimeCard? fallbackCard;
+  final AnimeCard fallbackCard;
   final UserAnimeState? state;
   final Episode? resume;
   final int? resumeProgress;
 
   List<String> get genres {
-    final raw = detail?.genres ?? fallbackCard?.genres ?? const <String>[];
+    final raw = detail?.genres ?? fallbackCard.genres;
     return film ? _distinctLabels(raw) : raw;
   }
 
   List<String> get titles => _distinctLabels([
     title,
     secondaryTitle,
-    if (film) detail?.titleNative ?? fallbackCard?.titleNative,
+    if (film) detail?.titleNative ?? fallbackCard.titleNative,
   ]);
+
+  bool get hasTrailer =>
+      detail != null &&
+      (detail!.hasLocalTrailer || detail!.remoteTrailers.isNotEmpty);
+
+  String get summary {
+    final year = detail?.seasonYear ?? fallbackCard.seasonYear;
+    final seasons = detail?.numberOfSeasons ?? detail?.seasons.length ?? 0;
+    final count = detail?.numberOfEpisodes ?? fallbackCard.episodeCount;
+    final minutes = [
+      ...?detail?.episodeRunTime,
+      fallbackCard.durationMinutes ?? 0,
+      (detail?.episodes.firstOrNull?.durationSeconds ?? 0) ~/ 60,
+    ].where((n) => n > 0).firstOrNull;
+    return [
+      if (year != null && year > 0) '$year',
+      if (film && minutes != null) _FilmMeta.duration(minutes),
+      if (!film && seasons > 0)
+        '$seasons saison${seasons > 1 ? 's' : ''}'
+      else if (!film && count != null && count > 0)
+        _episodeCount(count),
+      if (genres.isNotEmpty) genres.map(genreLabel).take(2).join(', '),
+    ].join('  ·  ');
+  }
 
   Widget _genreLinks(BuildContext context) => Wrap(
     spacing: Space.xs,
@@ -707,9 +768,9 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     final logo = ArtworkScope.url(
       context,
-      detail?.logoImageUrl ?? fallbackCard?.logoImageUrl,
+      detail?.logoImageUrl ?? fallbackCard.logoImageUrl,
     );
-    final synopsis = detail?.synopsis ?? fallbackCard?.synopsis;
+    final synopsis = detail?.synopsis ?? fallbackCard.synopsis;
     if (portrait) {
       return _PortraitHeader(header: this, logo: logo, synopsis: synopsis);
     }
@@ -720,23 +781,10 @@ class _Header extends StatelessWidget {
     final compact =
         size.width < 760 ||
         size.width < 600 * MediaQuery.textScalerOf(context).scale(14) / 14;
-    final hasCover = film
-        ? (coverUrl?.trim().isNotEmpty ?? false)
-        : coverUrl != null;
+    final hasCover = coverUrl?.trim().isNotEmpty ?? false;
     final hasBanner = bannerUrl?.trim().isNotEmpty ?? false;
-    final poster = _Poster(
-      url: coverUrl,
-      tone: tone,
-      width: compact ? 124 : (size.width * .21).clamp(190, 300),
-    );
-    final art = fallbackCard == null
-        ? poster
-        : AnimeContextMenu(
-            card: fallbackCard!,
-            episodeId: resume?.id,
-            child: poster,
-          );
     final actions = _Actions(
+      trailer: hasTrailer ? detail : null,
       continuous: continuous,
       film: film,
       animeId: animeId,
@@ -744,32 +792,26 @@ class _Header extends StatelessWidget {
       resume: resume,
       resumeProgress: resumeProgress,
     );
-    final titles = this.titles;
     final heading = Semantics(
       header: true,
       child: Text(
         title,
-        style: film && compact
-            ? theme.textTheme.displaySmall
-            : compact
-            ? theme.textTheme.headlineMedium
-            : theme.textTheme.displayMedium,
+        style: theme.textTheme.displayMedium?.copyWith(
+          fontSize: compact ? 40 : (size.width * .053).clamp(48, 76),
+          fontWeight: FontWeight.w800,
+          letterSpacing: -2,
+        ),
       ),
     );
-    final tagline = detail?.tagline?.trim();
     final information = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (film) ...[
-          _FilmMeta(detail, fallbackCard),
-          const SizedBox(height: Space.sm),
-        ],
         if (logo != null && logo.isNotEmpty)
           ConstrainedBox(
             constraints: BoxConstraints(
-              maxWidth: 520,
-              maxHeight: compact ? 92 : 140,
+              maxWidth: 370,
+              maxHeight: compact ? 84 : 106,
             ),
             child: Image.network(
               logo,
@@ -787,32 +829,12 @@ class _Header extends StatelessWidget {
           )
         else
           heading,
-        if (film && titles.length > 1) ...[
-          const SizedBox(height: Space.xs),
-          Text(titles.skip(1).join('  ·  '), style: theme.textTheme.bodyLarge),
-        ] else if (!film && secondaryTitle != null && secondaryTitle != title)
-          Text(
-            secondaryTitle!,
-            style: theme.textTheme.bodyMedium?.copyWith(color: p.textMid),
-          ),
-        if (!film) ...[
+        if (summary.isNotEmpty) ...[
           const SizedBox(height: Space.sm),
-          _MetaRow(detail: detail, card: fallbackCard),
+          Text(summary, style: theme.textTheme.titleSmall),
         ],
-        const SizedBox(height: Space.lg),
+        const SizedBox(height: Space.md),
         actions,
-        if (tagline != null &&
-            tagline.isNotEmpty &&
-            (!film || tagline != synopsis?.trim())) ...[
-          SizedBox(height: film ? Space.lg : Space.md),
-          Text(
-            '« $tagline »',
-            style: theme.textTheme.titleMedium?.copyWith(
-              color: film ? theme.colorScheme.primary : p.textMid,
-              fontStyle: FontStyle.italic,
-            ),
-          ),
-        ],
         if (synopsis != null && synopsis.trim().isNotEmpty) ...[
           const SizedBox(height: Space.md),
           ConstrainedBox(
@@ -820,11 +842,7 @@ class _Header extends StatelessWidget {
             child: _Synopsis(text: synopsis),
           ),
         ],
-        if (genres.isNotEmpty) ...[
-          const SizedBox(height: Space.md),
-          _genreLinks(context),
-        ],
-        if (film && detail != null) _FilmCredits(detail!),
+        if (detail != null) _Directors(detail!.directors),
       ],
     );
 
@@ -834,7 +852,7 @@ class _Header extends StatelessWidget {
       children: [
         // La pile prend la hauteur du texte. Un décor de hauteur fixe serait
         // coupé au milieu du fondu sur les fiches courtes, sous les genres.
-        if (!film || hasCover || hasBanner)
+        if (hasCover || hasBanner)
           Positioned.fill(
             child: Align(
               alignment: Alignment.topCenter,
@@ -868,18 +886,24 @@ class _Header extends StatelessWidget {
                                   url: hasBanner ? bannerUrl : coverUrl,
                                   backdrop: hasBanner,
                                   tone: tone,
-                                  alignment: Alignment.topCenter,
+                                  alignment: const Alignment(0, -.28),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                        // Le voile atteint le fond opaque avant le bas du bandeau, et
-                        // s'y tient. En montant jusqu'à la dernière ligne, il laissait
-                        // l'image transparaître à 1 ou 2 % sur les derniers cent
-                        // cinquante pixels : assez peu pour passer pour un défaut de
-                        // rendu, assez pour qu'un bandeau clair fasse un halo là où la
-                        // page commence.
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                p.canvas.withValues(alpha: .95),
+                                p.canvas.withValues(alpha: compact ? .75 : .66),
+                                p.canvas.withValues(alpha: 0),
+                              ],
+                              stops: const [0, .38, .9],
+                            ),
+                          ),
+                        ),
                         IgnorePointer(
                           child: DecoratedBox(
                             decoration: BoxDecoration(
@@ -887,31 +911,12 @@ class _Header extends StatelessWidget {
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
                                 colors: [
-                                  p.canvas.withValues(
-                                    alpha: film && hasBanner ? 0.20 : 0.80,
-                                  ),
-                                  p.canvas.withValues(
-                                    alpha: film
-                                        ? (compact ? 0.48 : 0.72)
-                                        : compact
-                                        ? 0.62
-                                        : 0.52,
-                                  ),
-                                  p.canvas.withValues(alpha: 0.92),
-                                  p.canvas,
+                                  p.canvas.withValues(alpha: .85),
+                                  p.canvas.withValues(alpha: .02),
+                                  p.canvas.withValues(alpha: .06),
                                   p.canvas,
                                 ],
-                                stops: film && hasBanner
-                                    ? [
-                                        0,
-                                        compact && hasCover ? 0.48 : 0.24,
-                                        0.72,
-                                        0.95,
-                                        1,
-                                      ]
-                                    : hasBanner
-                                    ? const [0.0, 0.46, 0.82, 0.95, 1.0]
-                                    : const [0.0, 0.28, 0.70, 0.86, 1.0],
+                                stops: const [0, .24, .45, .99],
                               ),
                             ),
                           ),
@@ -933,74 +938,29 @@ class _Header extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (compact) ...[
-                Stack(
-                  children: [
-                    if (hasCover) Center(child: art),
-                    const _Back(),
-                  ],
+              const _Back(),
+              const SizedBox(height: Space.sm),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: hasBanner && !compact ? 312 : 0,
+                  maxWidth: compact
+                      ? size.width
+                      : (size.width * .54).clamp(550, 750),
                 ),
-                const SizedBox(height: Space.md),
-                information,
-              ] else ...[
-                const _Back(),
-                const SizedBox(height: Space.lg),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (hasCover) ...[
-                      art,
-                      SizedBox(width: film ? Space.xxl : Space.xl),
-                    ],
-                    if (film)
-                      Flexible(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 760),
-                          child: information,
-                        ),
-                      )
-                    else
-                      Expanded(child: information),
-                  ],
+                child: Align(
+                  alignment: Alignment.bottomLeft,
+                  heightFactor: 1,
+                  child: AnimeContextMenu(
+                    card: fallbackCard,
+                    episodeId: resume?.id,
+                    child: information,
+                  ),
                 ),
-              ],
+              ),
             ],
           ),
         ),
       ],
-    );
-  }
-}
-
-class _Poster extends StatelessWidget {
-  const _Poster({required this.url, required this.tone, required this.width});
-
-  final String? url;
-  final double width;
-  final Color tone;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-
-    // L'affiche est le seul objet de la page à recevoir un vrai cadre en
-    // pâte : c'est l'ancre visuelle de la fiche, et un seul relief marqué
-    // suffit à établir la profondeur de tout l'écran.
-    return ClaySurface(
-      depth: Depth.floating,
-      color: p.surfaceRaised,
-      borderRadius: Radii.rLg,
-      padding: const EdgeInsets.all(Space.xs + 2),
-      glow: tone,
-      glowStrength: 0.9,
-      child: ClipRRect(
-        borderRadius: Radii.rMd,
-        child: SizedBox(
-          width: width,
-          height: width / MediaRatio.poster,
-          child: SmartImage(url: url, tone: tone),
-        ),
-      ),
     );
   }
 }
@@ -1095,7 +1055,7 @@ class _SynopsisState extends State<_Synopsis> {
       fontSize: widget.portrait ? 15 : null,
       height: widget.portrait ? 1.48 : null,
     );
-    final lines = widget.portrait ? 2 : 3;
+    const lines = 3;
     return LayoutBuilder(
       builder: (context, constraints) {
         final measure = TextPainter(
@@ -1108,6 +1068,7 @@ class _SynopsisState extends State<_Synopsis> {
         measure.dispose();
         final content = Text(
           widget.text,
+          textAlign: widget.portrait ? TextAlign.center : TextAlign.start,
           maxLines: _expanded ? null : lines,
           overflow: _expanded ? null : TextOverflow.ellipsis,
           style: style,
@@ -1142,7 +1103,9 @@ class _SynopsisState extends State<_Synopsis> {
           );
         }
         return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: widget.portrait
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
           children: [
             if (MediaQuery.disableAnimationsOf(context))
               content
@@ -1167,6 +1130,7 @@ class _SynopsisState extends State<_Synopsis> {
 
 class _Actions extends StatelessWidget {
   const _Actions({
+    required this.trailer,
     required this.continuous,
     required this.film,
     required this.animeId,
@@ -1175,6 +1139,7 @@ class _Actions extends StatelessWidget {
     required this.resumeProgress,
   });
 
+  final Anime? trailer;
   final bool continuous;
   final bool film;
   final String animeId;
@@ -1184,7 +1149,6 @@ class _Actions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.palette;
     final started = (resumeProgress ?? 0) > 0;
     final stackPlayback =
         film &&
@@ -1218,16 +1182,13 @@ class _Actions extends StatelessWidget {
               ? null
               : () => context.push('/player/${resume!.id}?animeId=$animeId'),
         ),
-        LibraryAction(animeId: animeId, state: state),
-        if ((state?.totalWatchTimeSeconds ?? 0) > 0)
-          Padding(
-            padding: const EdgeInsets.only(left: Space.xs),
-            child: Text(
-              '${(state!.totalWatchTimeSeconds / 60).ceil()} min de visionnage',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: p.textLow),
-            ),
-          ),
+        if (trailer != null) TrailerButton(trailer!, compact: false),
+        LibraryAction(
+          animeId: animeId,
+          state: state,
+          separateIcons: true,
+          bookmarkOnly: true,
+        ),
       ],
     );
   }

@@ -47,6 +47,7 @@ class JellyfinCatalog {
       'Overview,Genres,OriginalTitle,RecursiveItemCount,DateCreated,Tags,ProductionLocations,ProviderIds';
   final _states = <String, UserAnimeState>{};
   final _series = <String>{};
+  final _animeIds = <String>{};
 
   // Un film animé reste un film pour la lecture. La rubrique est déterminée
   // séparément, uniquement à partir des informations fournies par Jellyfin.
@@ -260,10 +261,115 @@ class JellyfinCatalog {
     _states
       ..clear()
       ..addAll(states);
+    // La fiche ne précise pas toujours la bibliothèque de l’œuvre.
+    _animeIds
+      ..clear()
+      ..addAll(cards.values.where((c) => c.isAnime).map((c) => c.id));
     return (cards: cards, states: states, sections: sections, viewing: viewing);
   }
 
+  static final _safeId = RegExp(r'^[a-zA-Z0-9_-]+$');
+  static final _voiceRole = RegExp(r'\b(voice|voix)\b', caseSensitive: false);
+
+  static String? _text(Object? value) {
+    if (value is! String) return null;
+    final text = value.trim();
+    return text.isEmpty ? null : text;
+  }
+
+  static Iterable<Json> _rows(Object? value) =>
+      value is List ? value.whereType<Json>() : const [];
+
+  String? _portrait(Json person) {
+    final id = person['Id'];
+    if (id is! String || !_safeId.hasMatch(id)) return null;
+    final tags = person['ImageTags'];
+    final tag =
+        _text(person['PrimaryImageTag']) ??
+        (tags is Map ? _text(tags['Primary']) : null);
+    return tag == null ? null : _image(person, 'Primary', id: id, tag: tag);
+  }
+
+  ({List<Credit> cast, List<Credit> directors}) _credits(Object? people) {
+    final cast = <Credit>[];
+    final directors = <Credit>[];
+    final seen = <(bool, String, String?)>{};
+    for (final person in _rows(people)) {
+      final name = _text(person['Name']);
+      final type = _text(person['Type'])?.toLowerCase().replaceAll(' ', '');
+      final director = type == 'director';
+      final voice = type == 'voiceactor' || type == 'voice';
+      if (name == null ||
+          !(director || voice || type == 'actor' || type == 'gueststar')) {
+        continue;
+      }
+      final role = _text(person['Role']);
+      final key = (
+        director,
+        name.toLowerCase(),
+        director ? null : role?.toLowerCase(),
+      );
+      if (!seen.add(key)) continue;
+      (director ? directors : cast).add(
+        Credit(
+          name: name,
+          role: role,
+          imageUrl: _portrait(person),
+          voice: voice || (!director && _voiceRole.hasMatch(role ?? '')),
+        ),
+      );
+    }
+    return (cast: cast, directors: directors);
+  }
+
+  List<Uri> _remoteTrailers(Object? trailers) {
+    final urls = <Uri>{};
+    for (final trailer in _rows(trailers)) {
+      final url = _text(trailer['Url']);
+      if (url == null || url.contains(r'\') || url.contains('://@')) continue;
+      final uri = Uri.tryParse(url);
+      if (uri == null ||
+          !(uri.isScheme('https') || uri.isScheme('http')) ||
+          uri.host.isEmpty ||
+          uri.host.contains('%') ||
+          uri.userInfo.isNotEmpty ||
+          uri.port < 1 ||
+          uri.port > 65535 ||
+          uri.origin == api.base.origin) {
+        continue;
+      }
+      urls.add(uri);
+    }
+    return urls.toList();
+  }
+
+  Future<String?> localTrailerId(String id) async {
+    if (!_safeId.hasMatch(id)) return null;
+    final result = await api.get('Items/$id/LocalTrailers');
+    for (final trailer in _rows(result is Map ? result['Items'] : result)) {
+      final trailerId = trailer['Id'];
+      final video = trailer['MediaType'] == null
+          ? const {'Trailer', 'Video'}.contains(trailer['Type'])
+          : trailer['MediaType'] == 'Video';
+      if (video &&
+          trailerId is String &&
+          _safeId.hasMatch(trailerId) &&
+          trailerId != id &&
+          trailer['PlayAccess'] != 'None' &&
+          trailer['IsPlaceHolder'] != true &&
+          trailer['IsFolder'] != true &&
+          trailer['IsMissing'] != true &&
+          !const {'Virtual', 'Offline'}.contains(trailer['LocationType'])) {
+        return trailerId;
+      }
+    }
+    return null;
+  }
+
   Future<Anime> detail(String id) async {
+    if (!_safeId.hasMatch(id)) {
+      throw const Failure('Identifiant de fiche invalide.');
+    }
     Future<List<Json>> loadEpisodes() => _pages('Shows/$id/Episodes', {
       'isMissing': false,
       'fields': 'Overview',
@@ -279,7 +385,9 @@ class JellyfinCatalog {
           loaded = rows;
         }),
     ]);
-    final c = card(item);
+    final c = card(item, animeLibrary: _animeIds.contains(id));
+    final credits = _credits(item['People']);
+    final localCount = item['LocalTrailerCount'];
     final rows = c.isMovie ? [item] : loaded ?? await loadEpisodes();
     final episodes = <Episode>[];
     final seasons = <int, List<Json>>{};
@@ -309,6 +417,7 @@ class JellyfinCatalog {
       canonicalTitle: c.canonicalTitle,
       titleNative: c.titleNative,
       kind: c.kind,
+      isAnime: c.isAnime,
       status: c.status,
       episodes: episodes,
       coverImageUrl: c.coverImageUrl,
@@ -332,10 +441,11 @@ class JellyfinCatalog {
       episodeRunTime: [if ((c.durationMinutes ?? 0) > 0) c.durationMinutes!],
       originCountry: List<String>.from(item['ProductionLocations'] ?? []),
       studios: [for (final s in item['Studios'] ?? []) s['Name']],
-      createdBy: [
-        for (final p in item['People'] ?? [])
-          if (p['Type'] == 'Director') p['Name'],
-      ],
+      cast: credits.cast,
+      directors: credits.directors,
+      createdBy: [for (final director in credits.directors) director.name],
+      hasLocalTrailer: localCount is int && localCount > 0,
+      remoteTrailers: _remoteTrailers(item['RemoteTrailers']),
       tagline: (item['Taglines'] as List?)?.firstOrNull,
     );
   }

@@ -18,6 +18,10 @@ La lecture privilégie le fichier original compatible de meilleure définition. 
 
 Les animés sont identifiés par la bibliothèque dédiée ou les métadonnées Jellyfin : genre ou étiquette explicite, identifiant de catalogue d’animés, ou animation de production japonaise. Dans une bibliothèque mixte, l’étiquette `Anime` permet de préciser le classement d’une œuvre.
 
+Les fiches **Panorama** affichent la réalisation, les rôles, les voix et les portraits renseignés dans Jellyfin. Sélectionnez un portrait pour l’agrandir et parcourir la distribution. **Bande-annonce** apparaît si le serveur en indique une : les vidéos locales s’ouvrent dans le lecteur de Nyafin, les liens distants dans l’application externe appropriée. Les bandes-annonces ne sont chargées qu’à la demande.
+
+Sur téléphone, touchez le nombre d’épisodes pour choisir **Liste compacte**, **Détails** ou **Carrousel**. Un appui long sur le marque-page permet d’accéder aux favoris et au statut de suivi.
+
 ## Compilation
 
 Depuis `app/`, avec Flutter 3.47 et Dart 3.13 ou versions compatibles :

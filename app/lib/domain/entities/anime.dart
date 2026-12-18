@@ -218,6 +218,20 @@ class SearchHit {
   );
 }
 
+class Credit {
+  const Credit({
+    required this.name,
+    this.role,
+    this.imageUrl,
+    this.voice = false,
+  });
+
+  final String name;
+  final String? role;
+  final String? imageUrl;
+  final bool voice;
+}
+
 class Anime {
   const Anime({
     required this.id,
@@ -253,6 +267,11 @@ class Anime {
     this.nextAiringAt,
     this.networks = const [],
     this.createdBy = const [],
+    this.cast = const [],
+    this.directors = const [],
+    this.hasLocalTrailer = false,
+    this.remoteTrailers = const [],
+    this.isAnime = false,
     this.studios = const [],
     this.genres = const [],
     this.seasons = const [],
@@ -290,6 +309,11 @@ class Anime {
   final DateTime? nextAiringAt;
   final List<String> networks;
   final List<String> createdBy;
+  final List<Credit> cast;
+  final List<Credit> directors;
+  final bool hasLocalTrailer;
+  final List<Uri> remoteTrailers;
+  final bool isAnime;
   final List<String> studios;
   final List<String> genres;
   final List<AnimeSeasonInfo> seasons;

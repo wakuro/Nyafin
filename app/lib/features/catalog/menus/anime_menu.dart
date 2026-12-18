@@ -35,7 +35,12 @@ List<ContextMenuEntry> buildAnimeMenu(
   final reprise = ref
       .read(continueWatchingProvider)
       .valueOrNull
-      ?.where((i) => i.animeId == card.id)
+      // Sur la fiche, le choix explicite de la saison prime sur l’accueil.
+      ?.where(
+        (i) =>
+            i.animeId == card.id &&
+            (episodeId == null || i.episodeId == episodeId),
+      )
       .firstOrNull;
   final favori = etat?.isFavorite ?? false;
   final play = reprise?.episodeId ?? episodeId;

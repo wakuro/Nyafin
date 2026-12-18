@@ -15,7 +15,7 @@ class _FilmMeta extends StatelessWidget {
   final Anime? film;
   final AnimeCard? card;
 
-  String _duration(int minutes) {
+  static String duration(int minutes) {
     if (minutes < 60) return '$minutes min';
     final rest = minutes % 60;
     return '${minutes ~/ 60} h${rest == 0 ? '' : ' ${rest.toString().padLeft(2, '0')}'}';
@@ -49,7 +49,7 @@ class _FilmMeta extends StatelessWidget {
         if (year != null && year > 0)
           Text('$year', style: theme.textTheme.titleSmall),
         if (minutes != null)
-          Text(_duration(minutes), style: theme.textTheme.titleSmall),
+          Text(duration(minutes), style: theme.textTheme.titleSmall),
         if (countries.isNotEmpty)
           Text(countries.join(' / '), style: theme.textTheme.labelMedium),
         if (status == 'not_yet_released' || status == 'cancelled')
@@ -86,7 +86,9 @@ class _FilmCredits extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final creators = _distinctLabels(film.createdBy);
+    final creators = film.directors.isEmpty
+        ? _distinctLabels(film.createdBy)
+        : const <String>[];
     final studios = _distinctLabels(film.studios);
     if (creators.isEmpty && studios.isEmpty) return const SizedBox.shrink();
     Widget credit(String label, List<String> names) => Wrap(
@@ -106,7 +108,7 @@ class _FilmCredits extends StatelessWidget {
           if (creators.isNotEmpty) credit('Réalisation', creators),
           if (creators.isNotEmpty && studios.isNotEmpty)
             const SizedBox(height: Space.xxs),
-          if (studios.isNotEmpty) credit('Animation', studios),
+          if (studios.isNotEmpty) credit('Production', studios),
         ],
       ),
     );
