@@ -180,6 +180,20 @@ void main() {
       );
       await tester.pumpAndSettle();
       final image = find.byType(SmartImage);
+      for (final screen in const [
+        Size(360, 720),
+        Size(412, 920),
+        Size(390, 844),
+      ]) {
+        tester.view.physicalSize = screen;
+        await tester.pumpAndSettle();
+        final hero = tester.getSize(find.byType(HeroCarousel));
+        expect(hero.height, closeTo(screen.height * .79, 1));
+        expect(
+          tester.getSize(image).height,
+          closeTo(hero.height - screen.width * .34, 1),
+        );
+      }
       expect(
         tester.widget<SmartImage>(image).url,
         contains('/Images/Backdrop?'),
@@ -292,6 +306,9 @@ void main() {
         await tester.drag(hero, const Offset(-240, 0));
         await tester.pumpAndSettle();
         expectCapsules(tester, 'Regarder');
+        // La rangée suivante est sous le premier écran en grand format.
+        await tester.drag(hero, const Offset(0, -320));
+        await tester.pumpAndSettle();
       }
       final rail = find.byWidgetPredicate(
         (w) => w is HomeRail && w.title == 'Parce que vous avez vu Soleil',

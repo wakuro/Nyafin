@@ -27,7 +27,7 @@ class _ImmersiveHero extends ConsumerWidget {
         ? 28.0
         : Space.gutter;
     final height = phone
-        ? math.min(size.width * 1.25, size.height * .72).clamp(360.0, 620.0)
+        ? math.max(360.0, size.height * .79)
         : (size.height * .6).clamp(460.0, 800.0);
     final accent = p.isDark ? p.galleryAccent : p.accentGlow;
     final backdrop = phone
@@ -390,7 +390,11 @@ class _GrandAngle extends StatelessWidget {
     final p = context.palette;
     final base = p.isDark ? p.canvas : p.brandDeep;
     final clear = base.withValues(alpha: 0);
-    final bottom = (MediaQuery.sizeOf(context).width * .34).clamp(120.0, 150.0);
+    final size = MediaQuery.sizeOf(context);
+    final bottom = (size.width * .34).clamp(120.0, 150.0);
+    // Le fondu suit le logo plutôt que de s’étirer sur tout le portrait.
+    final portrait = size.height > size.width;
+    final fade = portrait ? (size.width * .51).clamp(160.0, 245.0) : null;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -411,7 +415,11 @@ class _GrandAngle extends StatelessWidget {
         ),
         // Dépasser le bord de l’image : au même sous-pixel, l’anticrénelage
         // du dégradé laisserait transparaître une ligne de l’illustration.
-        Positioned.fill(
+        Positioned(
+          top: fade == null ? 0 : null,
+          height: fade,
+          left: 0,
+          right: 0,
           bottom: bottom - 4,
           child: DecoratedBox(
             decoration: BoxDecoration(
@@ -419,7 +427,7 @@ class _GrandAngle extends StatelessWidget {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  base.withValues(alpha: .18),
+                  portrait ? clear : base.withValues(alpha: .18),
                   clear,
                   clear,
                   base.withValues(alpha: .14),
@@ -427,7 +435,9 @@ class _GrandAngle extends StatelessWidget {
                   base.withValues(alpha: .98),
                   base,
                 ],
-                stops: const [0, .26, .43, .57, .72, .87, .96],
+                stops: portrait
+                    ? const [0, .06, .12, .26, .55, .81, .96]
+                    : const [0, .26, .43, .57, .72, .87, .96],
               ),
             ),
           ),
