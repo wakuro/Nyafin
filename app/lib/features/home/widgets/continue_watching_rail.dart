@@ -91,6 +91,32 @@ String releaseDate(DateTime date) {
   return '$day · ${pad(local.hour)}:${pad(local.minute)}';
 }
 
+/// Posée dans la découpe de la vignette, au ras du bord inférieur.
+class ResumeEdgeBar extends StatelessWidget {
+  const ResumeEdgeBar({super.key, required this.progress});
+
+  final double progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      height: 4,
+      child: LinearProgressIndicator(
+        value: progress,
+        borderRadius: BorderRadius.zero,
+        stopIndicatorRadius: 0,
+        trackGap: 0,
+        color: p.isDark ? p.galleryAccent : p.accentGlow,
+        backgroundColor: Colors.white30,
+      ),
+    );
+  }
+}
+
 class ContinueCard extends ConsumerStatefulWidget {
   const ContinueCard({
     super.key,
@@ -125,6 +151,7 @@ class _ContinueCardState extends ConsumerState<ContinueCard> {
       :onMarkWatched,
     ) = widget;
     final active = _hovered || _focused;
+    final phone = AppShell.isPhone(context);
     final p = context.palette;
     final theme = Theme.of(context);
     final tone = animeTone(p, item.colorHex);
@@ -268,14 +295,18 @@ class _ContinueCardState extends ConsumerState<ContinueCard> {
                                               ),
                                           ],
                                         ),
-                                        const SizedBox(height: Space.xs),
-                                        ClayProgressBar(
-                                          value: item.progress,
-                                          height: 4,
-                                        ),
+                                        if (!phone) ...[
+                                          const SizedBox(height: Space.xs),
+                                          ClayProgressBar(
+                                            value: item.progress,
+                                            height: 4,
+                                          ),
+                                        ],
                                       ],
                                     ),
                             ),
+                            if (phone && !upNext)
+                              ResumeEdgeBar(progress: item.progress),
                           ],
                         ),
                       ),

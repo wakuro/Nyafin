@@ -33,6 +33,7 @@ class MediaLogo extends StatelessWidget {
               child: CachedNetworkImage(
                 imageUrl: url,
                 httpHeaders: ArtworkScope.headersFor(context, url),
+                filterQuality: FilterQuality.medium,
                 fit: BoxFit.contain,
                 alignment: centered ? Alignment.center : Alignment.centerLeft,
                 placeholder: (_, _) => SizedBox(width: width, height: height),

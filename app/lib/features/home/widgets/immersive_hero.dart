@@ -27,13 +27,29 @@ class _ImmersiveHero extends ConsumerWidget {
         ? 28.0
         : Space.gutter;
     final height = phone
-        ? (size.height * .58).clamp(360.0, 620.0)
+        ? math.min(size.width * 1.25, size.height * .72).clamp(360.0, 620.0)
         : (size.height * .6).clamp(460.0, 800.0);
     final accent = p.isDark ? p.galleryAccent : p.accentGlow;
-    final poster = phone && card.coverImageUrl?.isNotEmpty == true;
-    final backdrop = poster
-        ? card.coverImageUrl
+    final backdrop = phone
+        ? card.backdropImageUrl
         : card.bannerImageUrl ?? card.coverImageUrl;
+    final artwork = AnimatedSwitcher(
+      duration: Motion.duration(context, Motion.slow),
+      layoutBuilder: (current, previous) =>
+          Stack(fit: StackFit.expand, children: [...previous, ?current]),
+      child: backdrop == null
+          ? phone
+                ? DecoratedBox(
+                    decoration: BoxDecoration(gradient: p.galleryLight),
+                  )
+                : ColoredBox(color: p.brandDeep)
+          : SmartImage(
+              key: ValueKey(card.id),
+              url: backdrop,
+              backdrop: card.bannerImageUrl != null,
+              alignment: phone ? Alignment.center : const Alignment(0, -.45),
+            ),
+    );
     final resume = ref
         .watch(continueWatchingProvider)
         .valueOrNull
@@ -45,6 +61,18 @@ class _ImmersiveHero extends ConsumerWidget {
         ? 'Reprendre'
         : 'Reprendre · Ép. ${resume.episodeNumber}';
     final multiple = items.length > 1;
+    final meta = _meta(phone);
+    final metadata = Text(
+      meta,
+      textAlign: phone ? TextAlign.center : TextAlign.left,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: Colors.white,
+        fontWeight: FontWeight.w600,
+        fontSize: phone ? 16 : 18,
+      ),
+    );
     final details = Column(
       crossAxisAlignment: phone
           ? CrossAxisAlignment.center
@@ -52,19 +80,12 @@ class _ImmersiveHero extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         _logo(context, phone),
-        if (_meta(phone).isNotEmpty) ...[
-          SizedBox(height: phone ? 16 : 22),
-          Text(
-            _meta(phone),
-            textAlign: phone ? TextAlign.center : TextAlign.left,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w600,
-              fontSize: phone ? 16 : 18,
-            ),
-          ),
+        if (meta.isNotEmpty) ...[
+          SizedBox(height: phone ? 12 : 22),
+          if (phone)
+            FittedBox(fit: BoxFit.scaleDown, child: metadata)
+          else
+            metadata,
         ],
         if (!phone && card.synopsis?.trim().isNotEmpty == true) ...[
           const SizedBox(height: Space.lg),
@@ -145,24 +166,10 @@ class _ImmersiveHero extends ConsumerWidget {
       child: RepaintBoundary(
         child: Stack(
           children: [
-            Positioned.fill(
-              child: AnimatedSwitcher(
-                duration: Motion.duration(context, Motion.slow),
-                layoutBuilder: (current, previous) => Stack(
-                  fit: StackFit.expand,
-                  children: [...previous, ?current],
-                ),
-                child: backdrop == null
-                    ? ColoredBox(color: p.brandDeep)
-                    : SmartImage(
-                        key: ValueKey(card.id),
-                        url: backdrop,
-                        backdrop: !poster && card.bannerImageUrl != null,
-                        alignment: const Alignment(0, -.45),
-                      ),
-              ),
-            ),
-            if (!phone)
+            if (phone)
+              Positioned.fill(child: _GrandAngle(artwork: artwork))
+            else ...[
+              Positioned.fill(child: artwork),
               const Positioned.fill(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
@@ -177,26 +184,25 @@ class _ImmersiveHero extends ConsumerWidget {
                   ),
                 ),
               ),
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.black87,
-                      Colors.transparent,
-                      Colors.transparent,
-                      const Color(0xB3171019),
-                      p.canvas,
-                    ],
-                    stops: phone
-                        ? const [0, .25, .45, .8, 1]
-                        : const [0, .27, .7, .93, 1],
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.black87,
+                        Colors.transparent,
+                        Colors.transparent,
+                        const Color(0xB3171019),
+                        p.canvas,
+                      ],
+                      stops: const [0, .27, .7, .93, 1],
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
             Container(
               constraints: BoxConstraints(minHeight: height),
               padding: EdgeInsets.fromLTRB(
@@ -230,7 +236,10 @@ class _ImmersiveHero extends ConsumerWidget {
                       ],
                     ),
                   SizedBox(height: phone ? 10 : 16),
-                  if (multiple) _dots(accent) else const SizedBox(height: 32),
+                  if (multiple)
+                    _dots(accent)
+                  else
+                    SizedBox(height: phone ? 42 : 32),
                 ],
               ),
             ),
@@ -285,7 +294,9 @@ class _ImmersiveHero extends ConsumerWidget {
       card: card,
       fallback: title,
       centered: phone,
-      width: phone ? 270 : 375,
+      width: phone
+          ? math.min(300, MediaQuery.sizeOf(context).width * .60)
+          : 375,
       height: phone ? 92 : 130,
     );
   }
@@ -363,6 +374,64 @@ class _ImmersiveHero extends ConsumerWidget {
               ),
             ),
           ),
+      ],
+    );
+  }
+}
+
+/// Grand angle : le visuel finit avant les commandes, même pendant un fondu.
+class _GrandAngle extends StatelessWidget {
+  const _GrandAngle({required this.artwork});
+
+  final Widget artwork;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final base = p.isDark ? p.canvas : p.brandDeep;
+    final clear = base.withValues(alpha: 0);
+    final bottom = (MediaQuery.sizeOf(context).width * .34).clamp(120.0, 150.0);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (!p.isDark)
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [base, p.canvas],
+                stops: const [.86, .98],
+              ),
+            ),
+          ),
+        Positioned.fill(
+          bottom: bottom,
+          child: ClipRect(child: artwork),
+        ),
+        // Dépasser le bord de l’image : au même sous-pixel, l’anticrénelage
+        // du dégradé laisserait transparaître une ligne de l’illustration.
+        Positioned.fill(
+          bottom: bottom - 4,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  base.withValues(alpha: .18),
+                  clear,
+                  clear,
+                  base.withValues(alpha: .14),
+                  base.withValues(alpha: .68),
+                  base.withValues(alpha: .98),
+                  base,
+                ],
+                stops: const [0, .26, .43, .57, .72, .87, .96],
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }

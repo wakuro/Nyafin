@@ -138,9 +138,9 @@ List<AnimeCard> _categoryHero(
   ]);
   // Les fiches sans visuel restent accessibles même sur un petit serveur.
   bool preferred(AnimeCard c) =>
-      (phone ? c.coverImageUrl : c.bannerImageUrl)?.isNotEmpty == true;
+      (phone ? c.backdropImageUrl : c.bannerImageUrl)?.isNotEmpty == true;
   bool other(AnimeCard c) =>
-      (phone ? c.bannerImageUrl : c.coverImageUrl)?.isNotEmpty == true;
+      (phone ? c.logoImageUrl : c.coverImageUrl)?.isNotEmpty == true;
   return ranked
       .where(preferred)
       .followedBy(ranked.where((c) => !preferred(c) && other(c)))

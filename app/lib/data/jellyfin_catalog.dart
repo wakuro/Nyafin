@@ -134,14 +134,15 @@ class JellyfinCatalog {
     tag ??= kind == 'Backdrop'
         ? (item['BackdropImageTags'] as List?)?.firstOrNull
         : item['ImageTags']?[kind];
-    if (tag == null) return null;
+    if (tag == null || tag.isEmpty) return null;
     final path = 'Items/${id ?? item['Id']}/Images/$kind';
     return api.base
         .resolve(path)
         .replace(
           queryParameters: {
             'tag': tag,
-            'maxWidth': kind == 'Backdrop' ? '3840' : '1000',
+            if (kind != 'Logo')
+              'maxWidth': kind == 'Backdrop' ? '3840' : '1000',
           },
         )
         .toString();
@@ -151,6 +152,7 @@ class JellyfinCatalog {
     final movie = item['Type'] == 'Movie';
     if (item['Type'] == 'Series') _series.add(item['Id']);
     final genres = List<String>.from(item['Genres'] ?? []);
+    final backdrop = _image(item, 'Backdrop');
     return AnimeCard(
       id: item['Id'],
       canonicalTitle: title(item),
@@ -158,7 +160,9 @@ class JellyfinCatalog {
       kind: movie ? 'movie' : 'tv',
       status: movie || item['Status'] == 'Ended' ? 'finished' : 'releasing',
       coverImageUrl: _image(item, 'Primary'),
-      bannerImageUrl: _image(item, 'Backdrop') ?? _image(item, 'Thumb'),
+      bannerImageUrl: backdrop ?? _image(item, 'Thumb'),
+      bannerIsThumbnail:
+          backdrop == null && item['ImageTags']?['Thumb'] != null,
       logoImageUrl: _image(item, 'Logo'),
       seasonYear: item['ProductionYear'],
       averageScore: (item['CommunityRating'] as num?)?.toDouble(),

@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nyafin/core/router/app_router.dart';
+import 'package:nyafin/core/theme/app_theme.dart';
+import 'package:nyafin/data/jellyfin_catalog.dart';
+import 'package:nyafin/features/catalog/catalog_controller.dart';
+import 'package:nyafin/features/home/home_controller.dart';
 import 'package:nyafin/features/home/widgets/hero_carousel.dart';
 import 'package:nyafin/features/home/widgets/home_rail.dart';
 import 'package:nyafin/jellyfin.dart';
@@ -9,7 +13,10 @@ import 'package:nyafin/main.dart';
 import 'package:nyafin/session.dart';
 import 'package:nyafin/shared/widgets/app_shell.dart';
 import 'package:nyafin/shared/widgets/clay/clay_tappable.dart';
+import 'package:nyafin/shared/widgets/media/artwork_scope.dart';
+import 'package:nyafin/shared/widgets/media/media_logo.dart';
 import 'package:nyafin/shared/widgets/media/poster_card.dart';
+import 'package:nyafin/shared/widgets/media/smart_image.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Mixed extends Jellyfin {
@@ -94,6 +101,104 @@ class _Mixed extends Jellyfin {
 }
 
 void main() {
+  void expectEdgeBar(WidgetTester tester, String title) {
+    final rail = find.byWidgetPredicate(
+      (w) => w is HomeRail && w.title == title,
+    );
+    final image = find
+        .descendant(of: rail, matching: find.byType(SmartImage))
+        .first;
+    final bar = find.descendant(
+      of: rail,
+      matching: find.byType(LinearProgressIndicator),
+    );
+    expect(bar, findsWidgets);
+    final track = tester.getRect(bar.first);
+    final frame = tester.getRect(image);
+    expect(track, Rect.fromLTWH(frame.left, frame.bottom - 4, frame.width, 4));
+    expect(
+      tester.widget<LinearProgressIndicator>(bar.first).value,
+      closeTo(1 / 3, .001),
+    );
+    expect(
+      find.descendant(of: rail, matching: find.byType(CircleAvatar)),
+      findsNothing,
+    );
+  }
+
+  testWidgets(
+    'Grand angle : seul le fond Jellyfin accompagne le logo sur mobile',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      final api = _Mixed();
+      addTearDown(api.close);
+      final repo = JellyfinCatalog(api, 'test', () {});
+      final cards = [
+        for (final id in ['a', 'b'])
+          repo.card({
+            'Id': id,
+            'Name': 'Horizon',
+            'Type': 'Series',
+            'ImageTags': {
+              'Primary': 'poster',
+              'Thumb': 'thumb',
+              'Logo': 'title',
+            },
+            if (id == 'a') 'BackdropImageTags': ['scene'],
+          }),
+      ];
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            continueWatchingProvider.overrideWith((_) async => []),
+            for (final c in cards)
+              animeStateProvider(c.id).overrideWithValue(const AsyncData(null)),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: Scaffold(
+              body: ArtworkScope(
+                server: Uri.parse('https://offline.invalid/'),
+                headers: null,
+                child: ListView(
+                  children: [
+                    HeroCarousel(
+                      items: cards,
+                      immersive: true,
+                      interval: null,
+                      onOpen: (_) {},
+                      onPlay: (_) {},
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final image = find.byType(SmartImage);
+      expect(
+        tester.widget<SmartImage>(image).url,
+        contains('/Images/Backdrop?'),
+      );
+      expect(
+        tester.getRect(image).bottom,
+        lessThan(tester.getRect(find.text('Regarder')).top),
+      );
+      expect(
+        tester.widget<MediaLogo>(find.byType(MediaLogo)).width,
+        closeTo(390 * .60, 1),
+      );
+      await tester.drag(find.byType(HeroCarousel), const Offset(-240, 0));
+      await tester.pumpAndSettle();
+      expect(image, findsNothing);
+      expect(find.text('Horizon'), findsOneWidget);
+    },
+  );
+
   void expectCapsules(WidgetTester tester, String action) {
     Rect button(String label) => tester.getRect(
       find
@@ -135,6 +240,7 @@ void main() {
           ),
         );
         expect(rail.itemWidth, closeTo(size.width * .62, .01));
+        expectEdgeBar(tester, 'Continuer à regarder');
         expect(find.text('Bibliothèque'), findsOneWidget);
         expect(find.text('Profil'), findsOneWidget);
       } else {
@@ -164,6 +270,7 @@ void main() {
       }
       if (phone) {
         expectCapsules(tester, 'Reprendre');
+        expectEdgeBar(tester, 'Reprendre la lecture');
       } else {
         expect(find.text('Reprendre · Ép. 3'), findsOneWidget);
       }

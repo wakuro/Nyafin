@@ -77,6 +77,7 @@ class AnimeCard {
     this.titleFr,
     this.coverImageUrl,
     this.bannerImageUrl,
+    this.bannerIsThumbnail = false,
     this.bannerUhd,
     this.durationMinutes,
     this.logoImageUrl,
@@ -101,6 +102,9 @@ class AnimeCard {
 
   /// La résolution est inconnue sur les anciennes API et les vignettes simples.
   final String? bannerImageUrl;
+  // Les vignettes « Thumb » peuvent déjà porter un titre incrusté.
+  final bool bannerIsThumbnail;
+  String? get backdropImageUrl => bannerIsThumbnail ? null : bannerImageUrl;
   final bool? bannerUhd;
   final int? durationMinutes;
 

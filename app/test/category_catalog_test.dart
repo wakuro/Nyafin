@@ -69,6 +69,20 @@ void main() {
   });
 
   test(
+    'Le logo Jellyfin garde sa résolution originale et son tag de cache',
+    () {
+      final card = repo.card({
+        'Id': 'x',
+        'Type': 'Movie',
+        'ImageTags': {'Logo': 'version1'},
+      });
+      final logo = Uri.parse(card.logoImageUrl!);
+      expect(logo.path, '/Items/x/Images/Logo');
+      expect(logo.queryParameters, {'tag': 'version1'});
+    },
+  );
+
+  test(
     'Chargement concurrent borné, ordre Jellyfin et métadonnées de classement',
     () async {
       final shelf = await repo.shelf();
