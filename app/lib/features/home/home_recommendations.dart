@@ -93,13 +93,197 @@ class _Rotation {
 
 const discoveryLimit = 20;
 
+// Ne pas présenter un ancien film importé hier comme une nouvelle sortie.
+DateTime? _release(AnimeCard card) =>
+    card.premiereDate ??
+    (card.seasonYear == null ? null : DateTime.utc(card.seasonYear!));
+
+int _recentFirst(DateTime? a, DateTime? b) => a == null
+    ? (b == null ? 0 : 1)
+    : b == null
+    ? -1
+    : b.compareTo(a);
+
+List<AnimeCard> releaseOrder(Iterable<AnimeCard> cards) =>
+    cards.toList()..sort((a, b) {
+      final order = _recentFirst(_release(a), _release(b));
+      return order != 0 ? order : _recentFirst(a.addedAt, b.addedAt);
+    });
+
+HomeSection latestSection(Iterable<AnimeCard> cards, {bool byRelease = true}) {
+  if (byRelease) {
+    final releases = releaseOrder(
+      cards.where((c) => c.premiereDate != null || c.seasonYear != null),
+    );
+    if (releases.isNotEmpty) {
+      return HomeSection(
+        key: 'releases',
+        title: 'Dernières sorties',
+        items: releases,
+      );
+    }
+  }
+  final added = cards.where((c) => c.addedAt != null).toList()
+    ..sort((a, b) => _recentFirst(a.addedAt, b.addedAt));
+  return HomeSection(
+    key: 'additions',
+    title: 'Ajoutés récemment',
+    items: added,
+  );
+}
+
+final latestProvider = Provider.autoDispose(
+  (ref) => latestSection(
+    ref.watch(visibleShelfProvider).valueOrNull?.cards.values ??
+        const <AnimeCard>[],
+  ),
+);
+
+final additionsProvider = Provider.autoDispose((ref) {
+  final latest = ref.watch(latestProvider);
+  if (latest.key == 'additions') return latest;
+  return latestSection(
+    ref.watch(visibleShelfProvider).valueOrNull?.cards.values ??
+        const <AnimeCard>[],
+    byRelease: false,
+  );
+});
+
+// Seuls les aperçus consomment les places disponibles. Les grilles « Voir tout »
+// relisent les sources complètes, y compris les titres déjà montrés ailleurs.
+List<HomeSection> homeFeed({
+  required List<HomeSection> libraries,
+  required HomeSection latest,
+  HomeSection? additions,
+  required Set<String> ongoing,
+  required List<HomeSection> personal,
+}) {
+  final seen = {...ongoing};
+  final result = <HomeSection>[];
+  void add(HomeSection section, int limit, {int minimum = 1}) {
+    final available = <String>{};
+    final ranked = section.key == 'top_month';
+    final source = ranked ? section.items.take(limit) : section.items;
+    final items = source
+        .where((c) => !seen.contains(c.id) && available.add(c.id))
+        .take(limit)
+        .toList();
+    if (items.length < minimum) return;
+    seen.addAll(items.map((c) => c.id));
+    result.add(
+      HomeSection(
+        key: section.key,
+        title: section.title,
+        items: items,
+        ranks: ranked
+            ? {for (final (index, card) in source.indexed) card.id: index + 1}
+            : const {},
+        episodeNumbers: section.episodeNumbers,
+        airedAt: section.airedAt,
+      ),
+    );
+  }
+
+  add(latest, 8);
+  if (additions != null && latest.key != additions.key) add(additions, 8);
+  for (final section in libraries.where((s) => s.key == 'latest_episodes')) {
+    add(section, discoveryLimit);
+  }
+  for (final section in libraries) {
+    if (!const {
+      'for_you',
+      'top_month',
+      'latest_episodes',
+    }.contains(section.key)) {
+      add(section, 12);
+    }
+  }
+  for (final section in libraries.where((s) => s.key == 'top_month')) {
+    add(section, 10, minimum: 3);
+  }
+  for (final section in personal) {
+    add(section, 8, minimum: 3);
+  }
+  return result;
+}
+
+typedef CategoryFeed = ({
+  List<AnimeCard> selection,
+  List<HomeSection> personal,
+});
+
+CategoryFeed categoryFeed(
+  List<AnimeCard> cards,
+  Set<String> ongoing,
+  List<HomeSection> personal,
+) {
+  final remaining = {
+    for (final c in cards)
+      if (!ongoing.contains(c.id)) c.id: c,
+  };
+  final selection = remaining.values.take(9).toList();
+  for (final c in selection) {
+    remaining.remove(c.id);
+  }
+  final suggestions = <HomeSection>[];
+  // Réserver d'abord les correspondances les plus précises (« Parce que… »),
+  // puis rétablir l'ordre d'affichage à la fin de la page.
+  for (final section in personal.reversed) {
+    final limit = personal.length > 1 && section.key.endsWith('_because')
+        ? 3
+        : discoveryLimit;
+    final items = seriesCards(
+      section.items.where((c) => remaining.containsKey(c.id)).take(limit),
+    );
+    if (items.length < 3) continue;
+    for (final c in items) {
+      remaining.remove(c.id);
+    }
+    suggestions.insert(
+      0,
+      HomeSection(key: section.key, title: section.title, items: items),
+    );
+  }
+  return (selection: selection, personal: suggestions);
+}
+
+final categoryFeedProvider = Provider.autoDispose.family((
+  ref,
+  ({MediaCategory category, bool phone}) view,
+) {
+  final category = view.category;
+  final cards = ref.watch(categoryCardsProvider(category));
+  final ongoing = {
+    for (final item in ref.watch(categoryResumeProvider(category)))
+      item.animeId,
+  };
+  final personal = <HomeSection>[];
+  if (cards.length - ongoing.length >= 12) {
+    final because = ref.watch(becauseWatchedProvider(category));
+    final forYou = ref.watch(
+      view.phone ? forYouProvider : desktopForYouProvider,
+    );
+    personal.add(
+      HomeSection(
+        key: '${category.name}_discoveries',
+        title: forYou.title,
+        items: forYou.items.where((c) => c.category == category).toList(),
+      ),
+    );
+    if (because != null) personal.add(because);
+  }
+  return categoryFeed(cards, ongoing, personal);
+});
+
 final categoryCardsProvider = Provider.autoDispose.family((
   ref,
   MediaCategory category,
 ) {
   final shelf = ref.watch(visibleShelfProvider).valueOrNull;
-  return shelf?.cards.values.where((c) => c.category == category).toList() ??
-      const <AnimeCard>[];
+  return releaseOrder(
+    shelf?.cards.values.where((c) => c.category == category) ??
+        const <AnimeCard>[],
+  );
 });
 
 final categoryResumeProvider = Provider.autoDispose.family((
@@ -137,16 +321,26 @@ List<AnimeCard> _categoryHero(
     ...eligible,
   ]);
   // Les fiches sans visuel restent accessibles même sur un petit serveur.
-  bool preferred(AnimeCard c) =>
-      (phone ? c.backdropImageUrl : c.bannerImageUrl)?.isNotEmpty == true;
+  bool preferred(AnimeCard c) => c.backdropImageUrl?.isNotEmpty == true;
   bool other(AnimeCard c) =>
       (phone ? c.logoImageUrl : c.coverImageUrl)?.isNotEmpty == true;
-  return ranked
+  final slides = ranked
       .where(preferred)
       .followedBy(ranked.where((c) => !preferred(c) && other(c)))
       .followedBy(ranked.where((c) => !preferred(c) && !other(c)))
       .take(5)
       .toList();
+  // Ne pas ouvrir sur la même nouveauté que la grande carte B lorsqu’une
+  // autre œuvre dispose d’un visuel de qualité équivalente.
+  final ongoing = watching.map((e) => e.animeId).toSet();
+  final first = cards.where((c) => !ongoing.contains(c.id)).firstOrNull;
+  if (slides.length > 1 &&
+      slides.first.id == first?.id &&
+      preferred(slides.first) == preferred(slides[1]) &&
+      (preferred(slides.first) || other(slides.first) == other(slides[1]))) {
+    slides.add(slides.removeAt(0));
+  }
+  return slides;
 }
 
 /// Une seule requête Similar par référence, partagée avec la fiche. Les

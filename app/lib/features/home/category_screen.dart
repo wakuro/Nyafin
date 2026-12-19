@@ -134,10 +134,32 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
   Widget build(BuildContext context) {
     final category = MediaCategory.fromKey(keyName.split('_').first);
     if (category != null && category.name == keyName) {
-      return _CategoryPage(key: ValueKey(category), category: category);
+      return _CategoryPage(
+        key: ValueKey(category),
+        category: category,
+        scroll: _scroll,
+      );
     }
     final sections = ref.watch(homeSectionsProvider).valueOrNull;
-    final section = keyName.endsWith('_because')
+    final section = keyName == 'additions'
+        ? ref.watch(additionsProvider)
+        : keyName == 'releases'
+        ? ref.watch(latestProvider)
+        : category != null && keyName.endsWith('_discoveries')
+        ? HomeSection(
+            key: keyName,
+            title: widget.initial.title,
+            items: ref
+                .watch(
+                  AppShell.isPhone(context)
+                      ? forYouProvider
+                      : desktopForYouProvider,
+                )
+                .items
+                .where((c) => c.category == category)
+                .toList(),
+          )
+        : keyName.endsWith('_because')
         ? ref.watch(becauseWatchedProvider(category)) ??
               HomeSection(key: keyName, title: widget.initial.title)
         : category != null && keyName.endsWith('_all')

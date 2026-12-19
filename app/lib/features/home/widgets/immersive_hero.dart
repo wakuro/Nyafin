@@ -26,25 +26,21 @@ class _ImmersiveHero extends ConsumerWidget {
         : size.width < 900
         ? 28.0
         : Space.gutter;
-    final height = math.max(phone ? 360.0 : 460.0, size.height * .79);
+    final height = phone
+        ? math.max(360.0, size.height * .79)
+        : (size.height * .6).clamp(460.0, 800.0);
     final accent = p.isDark ? p.galleryAccent : p.accentGlow;
-    final backdrop = phone
-        ? card.backdropImageUrl
-        : card.bannerImageUrl ?? card.coverImageUrl;
+    final backdrop = card.backdropImageUrl;
     final artwork = AnimatedSwitcher(
       duration: Motion.duration(context, Motion.slow),
       layoutBuilder: (current, previous) =>
           Stack(fit: StackFit.expand, children: [...previous, ?current]),
       child: backdrop == null
-          ? phone
-                ? DecoratedBox(
-                    decoration: BoxDecoration(gradient: p.galleryLight),
-                  )
-                : ColoredBox(color: p.brandDeep)
+          ? DecoratedBox(decoration: BoxDecoration(gradient: p.galleryLight))
           : SmartImage(
               key: ValueKey(card.id),
               url: backdrop,
-              backdrop: card.bannerImageUrl != null,
+              backdrop: true,
               alignment: phone ? Alignment.center : const Alignment(0, -.45),
             ),
     );
@@ -167,8 +163,10 @@ class _ImmersiveHero extends ConsumerWidget {
             if (phone)
               Positioned.fill(child: _GrandAngle(artwork: artwork))
             else ...[
-              Positioned.fill(child: artwork),
+              // Couvrir les sous-pixels du bord inférieur avec la fin opaque du fondu.
+              Positioned.fill(bottom: 4, child: artwork),
               const Positioned.fill(
+                bottom: 4,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
@@ -195,7 +193,7 @@ class _ImmersiveHero extends ConsumerWidget {
                         const Color(0xB3171019),
                         p.canvas,
                       ],
-                      stops: const [0, .27, .7, .93, 1],
+                      stops: const [0, .27, .7, .93, .99],
                     ),
                   ),
                 ),

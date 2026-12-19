@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nyafin/data/jellyfin_catalog.dart';
 import 'package:nyafin/domain/entities/anime.dart';
+import 'package:nyafin/domain/repositories/catalog_repository.dart';
+import 'package:nyafin/features/home/home_controller.dart';
 import 'package:nyafin/jellyfin.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -81,6 +83,116 @@ void main() {
       expect(logo.queryParameters, {'tag': 'version1'});
     },
   );
+
+  test('Sorties : première diffusion, année, puis ajouts distincts', () {
+    AnimeCard card(String id, Json dates) =>
+        repo.card({'Id': id, 'Type': 'Movie', 'Name': id, ...dates});
+    final old = card('ancien', {
+      'PremiereDate': '2010-03-01',
+      'DateCreated': '2026-03-01',
+    });
+    final recent = card('récent', {'PremiereDate': '2025-11-20'});
+    final year = card('année', {'ProductionYear': 2024});
+    final missing = card('inconnu', {
+      'PremiereDate': '?',
+      'DateCreated': '2025-01-01',
+    });
+    final cards = releaseOrder([missing, old, year, recent]);
+    expect(cards.map((c) => c.id), ['récent', 'année', 'ancien', 'inconnu']);
+    expect(recent.seasonYear, 2025);
+    final additions = latestSection([old, missing], byRelease: false);
+    expect(additions.title, 'Ajoutés récemment');
+    expect(additions.items.map((c) => c.id), ['ancien', 'inconnu']);
+    final feed = homeFeed(
+      libraries: [HomeSection(key: 'films', title: 'Films', items: cards)],
+      latest: latestSection(cards),
+      additions: additions,
+      ongoing: {},
+      personal: [],
+    );
+    expect(feed.map((s) => s.key), ['releases', 'additions']);
+    expect(feed.last.items.single.id, 'inconnu');
+  });
+
+  test('Accueil : les sélections passent après les bibliothèques et les notes, sans doublons', () {
+    final cards = [
+      for (var i = 0; i < 45; i++)
+        repo.card({
+          'Id': '$i',
+          'Type': 'Movie',
+          'Name': 'Film $i',
+          'ProductionYear': 2025 - i,
+        }),
+    ];
+    HomeSection group(String key, Iterable<AnimeCard> items) =>
+        HomeSection(key: key, title: key, items: items.toList());
+    final sections = homeFeed(
+      libraries: [group('top_month', cards.reversed), group('films', cards)],
+      latest: latestSection(cards),
+      ongoing: {'1'},
+      personal: [
+        group('gallery_discoveries', cards.skip(15)),
+        group('home_because', cards.reversed),
+      ],
+    );
+    expect(sections.map((s) => s.key), [
+      'releases',
+      'films',
+      'top_month',
+      'gallery_discoveries',
+      'home_because',
+    ]);
+    final ids = sections.expand((s) => s.items.map((c) => c.id)).toList();
+    expect(ids.toSet(), hasLength(ids.length));
+    expect(ids, isNot(contains('1')));
+    expect(sections.every((s) => s.items.isNotEmpty), isTrue);
+    expect(sections.first.items.first.id, '0');
+    final overlap = homeFeed(
+      libraries: [group('top_month', cards)],
+      latest: latestSection(cards),
+      ongoing: {},
+      personal: [],
+    );
+    expect(
+      overlap.map((s) => s.key),
+      ['releases'],
+      reason: 'Deux titres du top 10 restants : ne pas inventer un nouveau classement.',
+    );
+    final partial = homeFeed(
+      libraries: [group('top_month', cards)],
+      latest: latestSection(cards.take(3)),
+      ongoing: {},
+      personal: [],
+    );
+    expect(partial.last.ranks[partial.last.items.first.id], 4);
+  });
+
+  test('Sélection B : reprise et nouveautés prioritaires, recommandations filtrées en dernier', () {
+    final anime = [
+      for (var i = 0; i < 16; i++)
+        repo.card({
+          'Id': '$i',
+          'Type': 'Series',
+          'Name': 'Série $i',
+        }, animeLibrary: true),
+    ];
+    final film = repo.card({'Id': 'autre', 'Type': 'Movie', 'Name': 'Autre'});
+    final rec = HomeSection(
+      key: 'anime_because',
+      title: 'Parce que vous avez vu…',
+      items: [film, ...anime.reversed],
+    );
+    final small = categoryFeed(anime.take(7).toList(), {'0'}, [rec]);
+    expect(small.selection.map((c) => c.id), ['1', '2', '3', '4', '5', '6']);
+    expect(small.personal, isEmpty);
+    final full = categoryFeed(anime, {'0'}, [rec]);
+    expect(full.selection, anime.sublist(1, 10));
+    expect(full.personal.single.items, anime.sublist(10).reversed);
+    expect(
+      categoryFeed(anime, anime.map((c) => c.id).toSet(), [rec]).selection,
+      isEmpty,
+    );
+  });
 
   test(
     'Chargement concurrent borné, ordre Jellyfin et métadonnées de classement',

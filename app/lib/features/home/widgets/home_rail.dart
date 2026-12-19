@@ -12,6 +12,7 @@ class HomeRail extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.trailing,
+    this.inline = false,
     required this.itemCount,
     required this.itemWidth,
     this.itemWidthAt,
@@ -22,6 +23,7 @@ class HomeRail extends StatelessWidget {
   final String title;
   final String? subtitle;
   final Widget? trailing;
+  final bool inline;
   final int itemCount;
   final double itemWidth;
   final double Function(int index)? itemWidthAt;
@@ -33,6 +35,22 @@ class HomeRail extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final scale = MediaQuery.textScalerOf(context);
     final width = MediaQuery.sizeOf(context).width;
+    if (inline) {
+      assert(itemCount == 1);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(title, style: text.headlineSmall)),
+              ?trailing,
+            ],
+          ),
+          const SizedBox(height: Space.sm),
+          Expanded(child: itemBuilder(context, 0)),
+        ],
+      );
+    }
     // Le titre personnalisé contient parfois le titre complet d'une œuvre.
     // MediaRail garde son titre sur une seule ligne, sans limite de largeur.
     if (width >= 1000 && scale.scale(16) <= 16 && title.length < 48) {

@@ -34,6 +34,8 @@ class _Mixed extends Jellyfin {
     {
       'Id': 'b',
       'Name': 'Soleil',
+      'PremiereDate': '2024-01-15T00:00:00Z',
+      'DateCreated': '2026-03-01T00:00:00Z',
       'Type': 'Movie',
       'Tags': ['Anime'],
       'Genres': ['Adventure'],
@@ -41,6 +43,7 @@ class _Mixed extends Jellyfin {
     {
       'Id': 'c',
       'Name': 'Nuages',
+      'PremiereDate': '2024-08-03T00:00:00Z',
       'Type': 'Series',
       'Genres': ['Animé', 'Aventure'],
     },
@@ -127,7 +130,7 @@ void main() {
   }
 
   testWidgets(
-    'Grand angle : seul le fond Jellyfin accompagne le logo sur mobile',
+    'Grand angle : seul le fond Jellyfin accompagne le logo sur mobile et bureau',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 844);
@@ -188,8 +191,12 @@ void main() {
         tester.view.physicalSize = screen;
         await tester.pumpAndSettle();
         expect(
-          tester.getSize(find.byType(HeroCarousel)).height,
-          closeTo(screen.height * .79, 1),
+          tester
+              .widgetList<SmartImage>(image)
+              .where((w) => w.backdrop)
+              .single
+              .url,
+          contains('/Images/Backdrop?'),
         );
         expect(
           tester.getRect(find.text('Regarder')).bottom,
@@ -226,6 +233,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(image, findsNothing);
       expect(find.text('Horizon'), findsOneWidget);
+      tester.view.physicalSize = const Size(1360, 926);
+      await tester.pumpAndSettle();
+      expect(
+        find.byWidgetPredicate((w) => w is SmartImage && w.backdrop),
+        findsNothing,
+      );
     },
   );
 
@@ -244,6 +257,130 @@ void main() {
   }
 
   for (final size in [const Size(360, 720), const Size(1360, 926)]) {
+    testWidgets(
+      'Sans reprise, la nouveauté et le premier visuel sont distincts ($size)',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        final api = _Mixed();
+        api.titles[0]['Genres'] = <String>[];
+        final session = Session()
+          ..api = api
+          ..busy = false;
+        await tester.pumpWidget(NyafinApp(session: session));
+        await tester.pumpAndSettle();
+        AppShell.navigate(
+          tester.element(find.byType(AppShell)),
+          '/home/category/anime',
+        );
+        await tester.pumpAndSettle();
+        final hero = find.byType(HeroCarousel);
+        expect(tester.widget<HeroCarousel>(hero).items.first.id, 'b');
+        await tester.drag(hero, const Offset(0, -320));
+        await tester.pumpAndSettle();
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is ClayTappable &&
+                w.semanticLabel == 'Voir la fiche de Nuages',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+    testWidgets(
+      'Tous les animés en reprise : la grille reste accessible ($size)',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        final api = _Mixed();
+        for (final i in [1, 2]) {
+          api.titles[i]['Genres'] = <String>[];
+          api.titles[i].remove('Tags');
+        }
+        final session = Session()
+          ..api = api
+          ..busy = false;
+        await tester.pumpWidget(NyafinApp(session: session));
+        await tester.pumpAndSettle();
+        AppShell.navigate(
+          tester.element(find.byType(AppShell)),
+          '/home/category/anime',
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Reprendre la lecture'), findsOneWidget);
+        await tester.drag(find.byType(HeroCarousel), const Offset(0, -340));
+        await tester.pumpAndSettle();
+        expect(find.text('Tous les titres'), findsOneWidget);
+        final all = find.byTooltip('Voir tout · Animés');
+        expect(all, findsOneWidget);
+        await tester.ensureVisible(all);
+        await tester.pumpAndSettle();
+        await tester.tap(all);
+        await tester.pumpAndSettle();
+        expect(tester.widget<PosterCard>(find.byType(PosterCard)).card.id, 'a');
+      },
+    );
+    testWidgets('Sélection B : en-tête lisible et grille compacte ($size)', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final api = _Mixed();
+      for (var i = 0; i < 5; i++) {
+        api.titles.add({
+          'Id': 'extra$i',
+          'Name': 'Bonus $i',
+          'Type': 'Series',
+          'Tags': ['Anime'],
+        });
+      }
+      final session = Session()
+        ..api = api
+        ..busy = false;
+      await tester.pumpWidget(NyafinApp(session: session));
+      await tester.pumpAndSettle();
+      AppShell.navigate(
+        tester.element(find.byType(AppShell)),
+        '/home/category/anime',
+      );
+      await tester.pumpAndSettle();
+      final hero = find.byType(HeroCarousel);
+      final position = Scrollable.of(tester.element(hero)).position;
+      position.jumpTo(tester.getSize(hero).height - 20);
+      await tester.pumpAndSettle();
+      if (size.width < 600) {
+        final title = find.text('Animés');
+        final header = find
+            .ancestor(of: title, matching: find.byType(DecoratedBox))
+            .first;
+        final decoration =
+            tester.widget<DecoratedBox>(header).decoration as BoxDecoration;
+        expect(decoration.gradient?.colors.map((c) => c.a), everyElement(1));
+      } else {
+        final cards = tester
+            .widgetList<ClayTappable>(
+              find.byWidgetPredicate(
+                (w) =>
+                    w is ClayTappable &&
+                    w.semanticLabel?.startsWith('Voir la fiche de ') == true,
+              ),
+            )
+            .skip(1);
+        final rects = cards
+            .map((w) => tester.getRect(find.byWidget(w)))
+            .toList();
+        expect(rects, hasLength(6));
+        expect(rects.map((r) => r.width.round()).toSet(), hasLength(1));
+        expect(rects.where((r) => r.top == rects.first.top), hasLength(3));
+      }
+    });
     testWidgets('Plein cadre, navigation et recommandations filtrées ($size)', (
       tester,
     ) async {
@@ -278,7 +415,8 @@ void main() {
         expect(find.text('Films'), findsOneWidget);
       }
       expectEdgeBar(tester, 'Continuer à regarder');
-      expect(find.text('Parce que vous avez vu Lune'), findsOneWidget);
+      expect(find.text('Dernières sorties'), findsOneWidget);
+      expect(find.textContaining('Parce que vous avez vu'), findsNothing);
       if (phone) {
         await tester.tap(find.text('Collection'));
         await tester.pumpAndSettle();
@@ -333,31 +471,34 @@ void main() {
       // La rangée suivante est sous le premier écran en grand format.
       await tester.drag(hero, const Offset(0, -320));
       await tester.pumpAndSettle();
-      final rail = find.byWidgetPredicate(
-        (w) => w is HomeRail && w.title == 'Parce que vous avez vu Soleil',
-      );
-      await Scrollable.ensureVisible(tester.element(rail), alignment: .5);
-      await tester.pumpAndSettle();
-      final cards = find.descendant(
-        of: rail,
-        matching: find.byType(PosterCard),
-      );
-      expect(tester.widgetList<PosterCard>(cards).map((w) => w.card.id), ['c']);
-      await tester.tap(
-        find
-            .descendant(
-              of: rail,
-              matching: find.byIcon(Icons.chevron_right_rounded),
-            )
-            .first,
-      );
-      await tester.pumpAndSettle();
+      expect(find.text('Dernières sorties'), findsOneWidget);
+      expect(find.text('Autres titres'), findsOneWidget);
+      expect(find.textContaining('Parce que vous avez vu'), findsNothing);
       expect(
-        tester
-            .widgetList<PosterCard>(find.byType(PosterCard))
-            .map((w) => w.card.id),
-        ['c'],
+        tester.getTopLeft(find.text('Nuages').last).dy,
+        lessThan(tester.getTopLeft(find.text('Autres titres')).dy),
       );
+      final all = find.byTooltip('Voir tout · Animés');
+      await Scrollable.ensureVisible(tester.element(all), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(all);
+      await tester.pumpAndSettle();
+      expect(router.state.uri.path, '/home/category/anime_all');
+      final ids = <String>{};
+      for (var i = 0; i < 6; i++) {
+        ids.addAll(
+          tester
+              .widgetList<PosterCard>(find.byType(PosterCard))
+              .map((w) => w.card.id),
+        );
+        if (ids.length >= 3) break;
+        await tester.drag(
+          find.byType(CustomScrollView).last,
+          const Offset(0, -400),
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(ids.toList(), ['c', 'b', 'a']);
       router.pop();
       await tester.pumpAndSettle();
       if (phone) {

@@ -7,6 +7,7 @@ class HomeSection {
     this.items = const [],
     this.episodeNumbers = const {},
     this.airedAt = const {},
+    this.ranks = const {},
   });
 
   final String key;
@@ -16,6 +17,9 @@ class HomeSection {
   /// Numéro diffusé, indépendant du total prévu et de la reprise du profil.
   final Map<String, int> episodeNumbers;
   final Map<String, DateTime> airedAt;
+
+  /// Rang original avant retrait des titres déjà affichés plus haut.
+  final Map<String, int> ranks;
 
   /// Les œuvres éligibles au carrousel géant : celles qui ont un bandeau.
   /// On ne compense pas avec l'affiche ici — c'est le héros qui décide de

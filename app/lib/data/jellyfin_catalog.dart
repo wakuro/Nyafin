@@ -153,6 +153,7 @@ class JellyfinCatalog {
     if (item['Type'] == 'Series') _series.add(item['Id']);
     final genres = List<String>.from(item['Genres'] ?? []);
     final backdrop = _image(item, 'Backdrop');
+    final premiere = DateTime.tryParse(item['PremiereDate'] ?? '');
     return AnimeCard(
       id: item['Id'],
       canonicalTitle: title(item),
@@ -164,7 +165,9 @@ class JellyfinCatalog {
       bannerIsThumbnail:
           backdrop == null && item['ImageTags']?['Thumb'] != null,
       logoImageUrl: _image(item, 'Logo'),
-      seasonYear: item['ProductionYear'],
+      seasonYear: item['ProductionYear'] ?? premiere?.year,
+      premiereDate: premiere,
+      addedAt: DateTime.tryParse(item['DateCreated'] ?? ''),
       averageScore: (item['CommunityRating'] as num?)?.toDouble(),
       synopsis: item['Overview'],
       genres: genres,

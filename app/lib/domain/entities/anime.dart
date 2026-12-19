@@ -83,6 +83,8 @@ class AnimeCard {
     this.logoImageUrl,
     this.colorHex,
     this.seasonYear,
+    this.premiereDate,
+    this.addedAt,
     this.averageScore,
     this.synopsis,
     this.genres = const [],
@@ -113,6 +115,8 @@ class AnimeCard {
   final String kind;
   final String status;
   final int? seasonYear;
+  final DateTime? premiereDate;
+  final DateTime? addedAt;
   final double? averageScore;
 
   /// Fournis par l’accueil enrichi ou une fiche déjà ouverte.

@@ -29,14 +29,7 @@ import 'widgets/ranked_poster.dart';
 
 part 'category_screen.dart';
 part 'category_page.dart';
-
-List<HomeSection> _ordered(List<HomeSection> sections) {
-  final latest = sections.where((s) => s.key == 'latest_episodes').firstOrNull;
-  if (latest == null) return sections;
-  final rest = sections.where((s) => s.key != 'latest_episodes').toList();
-  rest.insert(rest.indexWhere((s) => s.key == 'top_month') + 1, latest);
-  return rest;
-}
+part 'category_selection.dart';
 
 ContinueWatchingRail _episodeRail(
   BuildContext context,
@@ -71,20 +64,26 @@ class HomeScreen extends ConsumerWidget {
     final refresh = ref.watch(homeRefreshProvider);
     final cached = ref.watch(homeSectionsProvider);
     final watching = ref.watch(continueWatchingProvider);
-    final ordered = _ordered(cached.valueOrNull ?? const []);
     final nextItems =
         ref.watch(nextEpisodesProvider).valueOrNull ??
         const <ContinueWatchingItem>[];
     final phone = AppShell.isPhone(context);
-    final sections = [
-      ?ref.watch(becauseWatchedProvider(null)),
-      ref.watch(phone ? forYouProvider : desktopForYouProvider),
-      ...ordered.where((s) => s.key != 'for_you'),
-    ];
+    final continueItems = watching.valueOrNull ?? const [];
+    final sections = homeFeed(
+      libraries: cached.valueOrNull ?? const [],
+      latest: ref.watch(latestProvider),
+      additions: ref.watch(additionsProvider),
+      ongoing: {
+        for (final item in [...continueItems, ...nextItems]) item.animeId,
+      },
+      personal: [
+        ref.watch(phone ? forYouProvider : desktopForYouProvider),
+        ?ref.watch(becauseWatchedProvider(null)),
+      ],
+    );
     final hero = phone
         ? ref.watch(visibleGalleryProvider)
         : ref.watch(heroItemsProvider);
-    final continueItems = watching.valueOrNull ?? const [];
     void retry() {
       if (phone) ref.invalidate(galleryFailuresProvider);
       ref.invalidate(revisionProvider);
@@ -235,6 +234,7 @@ class _SectionRail extends ConsumerWidget {
     final items = ranked
         ? section.items.take(RankedPoster.count).toList()
         : section.items.take(discoveryLimit).toList();
+    int rank(int i) => section.ranks[items[i].id] ?? i + 1;
 
     return HomeRail(
       title: section.title,
@@ -247,7 +247,7 @@ class _SectionRail extends ConsumerWidget {
           ? RankedPoster.itemWidthFor(context, RankedPoster.count)
           : width,
       itemWidthAt: ranked
-          ? (i) => RankedPoster.itemWidthFor(context, i + 1)
+          ? (i) => RankedPoster.itemWidthFor(context, rank(i))
           : null,
       itemHeight:
           width / MediaRatio.poster +
@@ -258,7 +258,9 @@ class _SectionRail extends ConsumerWidget {
           initial: items[i],
           compact: immersive,
         );
-        return ranked ? RankedPoster(rank: i + 1, poster: avecMenu) : avecMenu;
+        return ranked
+            ? RankedPoster(rank: rank(i), poster: avecMenu)
+            : avecMenu;
       },
     );
   }

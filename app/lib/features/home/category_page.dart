@@ -1,8 +1,13 @@
 part of 'home_screen.dart';
 
 class _CategoryPage extends ConsumerWidget {
-  const _CategoryPage({super.key, required this.category});
+  const _CategoryPage({
+    super.key,
+    required this.category,
+    required this.scroll,
+  });
   final MediaCategory category;
+  final ScrollController scroll;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -15,7 +20,15 @@ class _CategoryPage extends ConsumerWidget {
           : categoryHeroProvider(category),
     );
     final watching = ref.watch(categoryResumeProvider(category));
-    final recommendations = ref.watch(becauseWatchedProvider(category));
+    final feed = ref.watch(
+      categoryFeedProvider((category: category, phone: phone)),
+    );
+    final split =
+        !phone &&
+        MediaQuery.sizeOf(context).width >= 1000 &&
+        watching.length == 1 &&
+        feed.selection.isNotEmpty &&
+        MediaQuery.textScalerOf(context).scale(16) <= 21;
     final all = HomeSection(
       key: '${category.name}_all',
       title: category.label,
@@ -29,6 +42,7 @@ class _CategoryPage extends ConsumerWidget {
             emptyTitle: 'Aucun titre dans ${category.label}',
           )
         : CustomScrollView(
+            controller: scroll,
             slivers: [
               if (hero.isNotEmpty)
                 SliverToBoxAdapter(
@@ -50,24 +64,54 @@ class _CategoryPage extends ConsumerWidget {
                 const SliverToBoxAdapter(
                   child: SizedBox(height: AppShell.topInset),
                 ),
-              if (watching.isNotEmpty) ...[
+              if (watching.isNotEmpty && !split) ...[
                 SliverToBoxAdapter(
                   child: _ResumeRow(category: category, items: watching),
                 ),
                 const SliverToBoxAdapter(child: SizedBox(height: Space.lg)),
               ],
-              if (recommendations != null) ...[
+              if (feed.selection.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: _CategorySelection(
+                    all: all,
+                    selection: feed.selection,
+                    resume: split
+                        ? _ResumeRow(
+                            category: category,
+                            items: watching,
+                            inline: true,
+                          )
+                        : null,
+                  ),
+                )
+              else
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: phone ? 20 : Space.gutter,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Tous les titres',
+                            style: Theme.of(context).textTheme.headlineSmall,
+                          ),
+                        ),
+                        _SeeAll(section: all, compact: true),
+                      ],
+                    ),
+                  ),
+                ),
+              for (final recommendations in feed.personal) ...[
+                const SliverToBoxAdapter(child: SizedBox(height: Space.lg)),
                 SliverToBoxAdapter(
                   child: _SectionRail(
                     section: recommendations,
                     immersive: true,
                   ),
                 ),
-                const SliverToBoxAdapter(child: SizedBox(height: Space.lg)),
               ],
-              SliverToBoxAdapter(
-                child: _SectionRail(section: all, immersive: true),
-              ),
               const SliverToBoxAdapter(child: SizedBox(height: Space.xxl)),
             ],
           );
@@ -82,16 +126,30 @@ class _CategoryPage extends ConsumerWidget {
                 top: 0,
                 left: 0,
                 right: 0,
-                child: DecoratedBox(
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Colors.black87, Colors.transparent],
-                    ),
-                  ),
+                child: ListenableBuilder(
+                  listenable: scroll,
+                  builder: (context, child) {
+                    final opacity = scroll.hasClients
+                        ? (scroll.offset / 80).clamp(0.0, 1.0)
+                        : 0.0;
+                    final p = context.palette;
+                    final surface = p.isDark ? p.canvas : p.brandDeep;
+                    return DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Color.lerp(Colors.black87, surface, opacity)!,
+                            surface.withValues(alpha: opacity),
+                          ],
+                        ),
+                      ),
+                      child: child,
+                    );
+                  },
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 12, 20, 20),
+                    padding: const EdgeInsets.fromLTRB(8, 12, 20, 12),
                     child: Row(
                       children: [
                         BackButton(
@@ -136,7 +194,12 @@ class _CategoryPage extends ConsumerWidget {
 }
 
 class _ResumeRow extends ConsumerWidget {
-  const _ResumeRow({required this.category, required this.items});
+  const _ResumeRow({
+    required this.category,
+    required this.items,
+    this.inline = false,
+  });
+  final bool inline;
   final MediaCategory category;
   final List<ContinueWatchingItem> items;
 
@@ -151,10 +214,11 @@ class _ResumeRow extends ConsumerWidget {
       key: '${category.name}_resume',
       title: 'Reprendre la lecture',
     );
-    final cards = ref.watch(shelfProvider).valueOrNull?.cards;
+    final cards = ref.watch(visibleShelfProvider).valueOrNull?.cards;
     return HomeRail(
       title: section.title,
       trailing: _SeeAll(section: section, compact: true),
+      inline: inline,
       itemCount: items.length.clamp(0, discoveryLimit),
       itemWidth: cell,
       itemHeight: math.max(
