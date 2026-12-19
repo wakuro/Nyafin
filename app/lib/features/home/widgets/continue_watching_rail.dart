@@ -151,7 +151,6 @@ class _ContinueCardState extends ConsumerState<ContinueCard> {
       :onMarkWatched,
     ) = widget;
     final active = _hovered || _focused;
-    final phone = AppShell.isPhone(context);
     final p = context.palette;
     final theme = Theme.of(context);
     final tone = animeTone(p, item.colorHex);
@@ -268,45 +267,25 @@ class _ContinueCardState extends ConsumerState<ContinueCard> {
                                         ],
                                       ],
                                     )
-                                  : Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                  : Wrap(
+                                      alignment: WrapAlignment.spaceBetween,
+                                      spacing: Space.xs,
                                       children: [
-                                        Wrap(
-                                          alignment: WrapAlignment.spaceBetween,
-                                          spacing: Space.xs,
-                                          children: [
-                                            Text(
-                                              position,
-                                              style: theme.textTheme.labelSmall
-                                                  ?.copyWith(
-                                                    color: Colors.white,
-                                                  ),
-                                            ),
-                                            if (remaining != null)
-                                              Text(
-                                                'il reste ${Duration(seconds: remaining).inMinutes} min',
-                                                style: theme
-                                                    .textTheme
-                                                    .labelSmall
-                                                    ?.copyWith(
-                                                      color: Colors.white,
-                                                    ),
-                                              ),
-                                          ],
+                                        Text(
+                                          position,
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(color: Colors.white),
                                         ),
-                                        if (!phone) ...[
-                                          const SizedBox(height: Space.xs),
-                                          ClayProgressBar(
-                                            value: item.progress,
-                                            height: 4,
+                                        if (remaining != null)
+                                          Text(
+                                            'il reste ${Duration(seconds: remaining).inMinutes} min',
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(color: Colors.white),
                                           ),
-                                        ],
                                       ],
                                     ),
                             ),
-                            if (phone && !upNext)
-                              ResumeEdgeBar(progress: item.progress),
+                            if (!upNext) ResumeEdgeBar(progress: item.progress),
                           ],
                         ),
                       ),

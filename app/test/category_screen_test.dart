@@ -181,6 +181,22 @@ void main() {
       await tester.pumpAndSettle();
       final image = find.byType(SmartImage);
       for (final screen in const [
+        Size(1360, 926),
+        Size(1920, 1080),
+        Size(2560, 1440),
+      ]) {
+        tester.view.physicalSize = screen;
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSize(find.byType(HeroCarousel)).height,
+          closeTo(screen.height * .79, 1),
+        );
+        expect(
+          tester.getRect(find.text('Regarder')).bottom,
+          lessThan(screen.height),
+        );
+      }
+      for (final screen in const [
         Size(360, 720),
         Size(412, 920),
         Size(390, 844),
@@ -254,7 +270,6 @@ void main() {
           ),
         );
         expect(rail.itemWidth, closeTo(size.width * .62, .01));
-        expectEdgeBar(tester, 'Continuer à regarder');
         expect(find.text('Bibliothèque'), findsOneWidget);
         expect(find.text('Profil'), findsOneWidget);
       } else {
@@ -262,6 +277,7 @@ void main() {
         expect(find.text('Séries'), findsOneWidget);
         expect(find.text('Films'), findsOneWidget);
       }
+      expectEdgeBar(tester, 'Continuer à regarder');
       expect(find.text('Parce que vous avez vu Lune'), findsOneWidget);
       if (phone) {
         await tester.tap(find.text('Collection'));
@@ -284,11 +300,18 @@ void main() {
       }
       if (phone) {
         expectCapsules(tester, 'Reprendre');
-        expectEdgeBar(tester, 'Reprendre la lecture');
+        final rail = tester.widget<HomeRail>(
+          find.byWidgetPredicate(
+            (w) => w is HomeRail && w.title == 'Reprendre la lecture',
+          ),
+        );
+        expect(rail.itemWidth, 168);
+        expect(rail.itemHeight, closeTo(168 * 9 / 16, .01));
       } else {
         expect(find.text('Reprendre · Ép. 3'), findsOneWidget);
       }
       expect(find.text('Reprendre la lecture'), findsOneWidget);
+      expectEdgeBar(tester, 'Reprendre la lecture');
       expect(find.text('Vent'), findsNothing);
       final hero = find.byType(HeroCarousel);
       expect(
@@ -306,10 +329,10 @@ void main() {
         await tester.drag(hero, const Offset(-240, 0));
         await tester.pumpAndSettle();
         expectCapsules(tester, 'Regarder');
-        // La rangée suivante est sous le premier écran en grand format.
-        await tester.drag(hero, const Offset(0, -320));
-        await tester.pumpAndSettle();
       }
+      // La rangée suivante est sous le premier écran en grand format.
+      await tester.drag(hero, const Offset(0, -320));
+      await tester.pumpAndSettle();
       final rail = find.byWidgetPredicate(
         (w) => w is HomeRail && w.title == 'Parce que vous avez vu Soleil',
       );

@@ -25,6 +25,8 @@ extension Reading on ContinueWatchingItem {
 
   Widget progressBar(BuildContext context) => LinearProgressIndicator(
     value: progress,
+    stopIndicatorRadius: 0,
+    trackGap: 0,
     color: context.palette.galleryAccent,
     backgroundColor: context.palette.textMid.withValues(alpha: .45),
     minHeight: 4,

@@ -167,7 +167,6 @@ class _ResumeRow extends ConsumerWidget {
         final label = item.isMovie
             ? 'Film'
             : 'S${item.seasonNumber} É${item.episodeNumber}';
-        final accent = context.palette.accentSoft;
         return ContinueWatchingContextMenu(
           item: item,
           onMarkWatched: () => ref.read(markEpisodeWatchedProvider)(item),
@@ -208,7 +207,7 @@ class _ResumeRow extends ConsumerWidget {
                   Positioned(
                     left: 12,
                     right: 12,
-                    bottom: phone ? 12 : 4,
+                    bottom: 12,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -231,36 +230,10 @@ class _ResumeRow extends ConsumerWidget {
                             fontSize: phone ? 13 : 15,
                           ),
                         ),
-                        if (!phone)
-                          SizedBox(
-                            height: 10,
-                            child: Stack(
-                              alignment: Alignment.centerLeft,
-                              children: [
-                                LinearProgressIndicator(
-                                  value: item.progress,
-                                  minHeight: 4,
-                                  borderRadius: Radii.rPill,
-                                  color: accent,
-                                  backgroundColor: Colors.white38,
-                                ),
-                                Align(
-                                  alignment: Alignment(
-                                    item.progress * 2 - 1,
-                                    0,
-                                  ),
-                                  child: CircleAvatar(
-                                    radius: 5,
-                                    backgroundColor: accent,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
                       ],
                     ),
                   ),
-                  if (phone) ResumeEdgeBar(progress: item.progress),
+                  ResumeEdgeBar(progress: item.progress),
                 ],
               ),
             ),

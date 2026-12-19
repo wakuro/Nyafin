@@ -26,9 +26,7 @@ class _ImmersiveHero extends ConsumerWidget {
         : size.width < 900
         ? 28.0
         : Space.gutter;
-    final height = phone
-        ? math.max(360.0, size.height * .79)
-        : (size.height * .6).clamp(460.0, 800.0);
+    final height = math.max(phone ? 360.0 : 460.0, size.height * .79);
     final accent = p.isDark ? p.galleryAccent : p.accentGlow;
     final backdrop = phone
         ? card.backdropImageUrl

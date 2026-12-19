@@ -203,6 +203,8 @@ class EpisodeTile extends StatelessWidget {
                         bottom: 0,
                         child: LinearProgressIndicator(
                           value: fraction,
+                          stopIndicatorRadius: 0,
+                          trackGap: 0,
                           minHeight: 4,
                           color: p.galleryAccent,
                           backgroundColor: p.textHigh.withValues(alpha: .3),
