@@ -8,6 +8,7 @@ import 'package:nyafin/jellyfin.dart';
 import 'package:nyafin/main.dart';
 import 'package:nyafin/session.dart';
 import 'package:nyafin/shared/widgets/app_shell.dart';
+import 'package:nyafin/shared/widgets/clay/clay_tappable.dart';
 import 'package:nyafin/shared/widgets/media/poster_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -85,11 +86,28 @@ class _Mixed extends Jellyfin {
       };
     }
     if (path == 'Items' || path.endsWith('/Similar')) return {'Items': titles};
+    if (path == 'Items/d') {
+      return {...titles[3], 'UserData': <String, dynamic>{}};
+    }
     return {'Items': []};
   }
 }
 
 void main() {
+  void expectCapsules(WidgetTester tester, String action) {
+    Rect button(String label) => tester.getRect(
+      find
+          .ancestor(of: find.text(label), matching: find.byType(ClayTappable))
+          .first,
+    );
+    final play = button(action);
+    final list = button('Ma liste');
+    expect(play.size, list.size);
+    expect(play.height, greaterThanOrEqualTo(48));
+    expect(play.top, list.top);
+    expect(play.right, lessThan(list.left));
+  }
+
   for (final size in [const Size(360, 720), const Size(1360, 926)]) {
     testWidgets('Plein cadre, navigation et recommandations filtrées ($size)', (
       tester,
@@ -144,7 +162,11 @@ void main() {
         );
         expect(find.byTooltip('Rechercher'), findsOneWidget);
       }
-      expect(find.text('Reprendre · Ép. 3'), findsOneWidget);
+      if (phone) {
+        expectCapsules(tester, 'Reprendre');
+      } else {
+        expect(find.text('Reprendre · Ép. 3'), findsOneWidget);
+      }
       expect(find.text('Reprendre la lecture'), findsOneWidget);
       expect(find.text('Vent'), findsNothing);
       final hero = find.byType(HeroCarousel);
@@ -162,7 +184,7 @@ void main() {
       if (phone) {
         await tester.drag(hero, const Offset(-240, 0));
         await tester.pumpAndSettle();
-        expect(find.text('Reprendre · Ép. 3'), findsNothing);
+        expectCapsules(tester, 'Regarder');
       }
       final rail = find.byWidgetPredicate(
         (w) => w is HomeRail && w.title == 'Parce que vous avez vu Soleil',
@@ -213,6 +235,26 @@ void main() {
       expect(find.text('Regarder'), findsOneWidget);
       expect(find.text('Reprendre la lecture'), findsNothing);
       expect(find.textContaining('Parce que vous avez vu'), findsNothing);
+      if (phone) {
+        expectCapsules(tester, 'Regarder');
+        await tester.tap(find.text('Ma liste'));
+        await tester.pumpAndSettle();
+        expect(find.text('Ajouté à ma liste.'), findsOneWidget);
+        expect(
+          find.descendant(of: hero, matching: find.byIcon(Icons.check_rounded)),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Annuler'));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: hero,
+            matching: find.byIcon(Icons.bookmark_outline_rounded),
+          ),
+          findsOneWidget,
+        );
+        expect(router.state.uri.path, '/home/category/movies');
+      }
     });
     testWidgets('Collection : filtres, bibliothèque mixte et A–Z ($size)', (
       tester,

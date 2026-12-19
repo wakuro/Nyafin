@@ -80,31 +80,52 @@ class _ImmersiveHero extends ConsumerWidget {
           ),
         ],
         SizedBox(height: phone ? 22 : 30),
-        Wrap(
-          alignment: phone ? WrapAlignment.center : WrapAlignment.start,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: Space.sm,
-          runSpacing: Space.xs,
-          children: [
-            FilledButton.icon(
-              onPressed: onPlay,
-              style: FilledButton.styleFrom(
-                backgroundColor: accent,
-                foregroundColor: p.onAccent,
-                minimumSize: const Size(120, 50),
-                visualDensity: VisualDensity.standard,
-                textStyle: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontWeight: FontWeight.w700,
-                  fontSize: 16,
+        if (phone)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _HeroCapsule(
+                    label: resume == null ? 'Regarder' : 'Reprendre',
+                    semanticLabel: label,
+                    icon: Icons.play_arrow_rounded,
+                    accent: accent,
+                    onTap: onPlay,
+                  ),
                 ),
-              ),
-              icon: const Icon(Icons.play_arrow_rounded),
-              label: Text(label),
+                const SizedBox(width: Space.sm),
+                Expanded(
+                  child: _Bookmark(key: ValueKey(card.id), card: card),
+                ),
+              ],
             ),
-            _Bookmark(key: ValueKey(card.id), card: card),
-          ],
-        ),
+          )
+        else
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: Space.sm,
+            runSpacing: Space.xs,
+            children: [
+              FilledButton.icon(
+                onPressed: onPlay,
+                style: FilledButton.styleFrom(
+                  backgroundColor: accent,
+                  foregroundColor: p.onAccent,
+                  minimumSize: const Size(120, 50),
+                  visualDensity: VisualDensity.standard,
+                  textStyle: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontWeight: FontWeight.w700,
+                    fontSize: 16,
+                  ),
+                ),
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: Text(label),
+              ),
+              _Bookmark(key: ValueKey(card.id), card: card),
+            ],
+          ),
       ],
     );
     var distance = 0.0;
@@ -347,6 +368,82 @@ class _ImmersiveHero extends ConsumerWidget {
   }
 }
 
+class _HeroCapsule extends StatelessWidget {
+  const _HeroCapsule({
+    required this.label,
+    required this.semanticLabel,
+    required this.icon,
+    required this.onTap,
+    this.accent,
+  });
+
+  final String label;
+  final String semanticLabel;
+  final IconData icon;
+  final VoidCallback onTap;
+  final Color? accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final fill = accent;
+    final foreground = fill == null ? Colors.white : context.palette.onAccent;
+    final height = (MediaQuery.sizeOf(context).width * .14).clamp(50.0, 60.0);
+    return ClayTappable(
+      semanticLabel: semanticLabel,
+      onTap: onTap,
+      builder: (context, hovered, _) {
+        final face = Container(
+          height: height,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+          decoration: BoxDecoration(
+            borderRadius: Radii.rPill,
+            border: Border.all(
+              color: hovered ? Colors.white : const Color(0x8cffffff),
+            ),
+            gradient: LinearGradient(
+              begin: const Alignment(-.25, -1),
+              end: const Alignment(.25, .3),
+              colors: fill == null
+                  ? const [Color(0x2bffffff), Color(0x0affffff)]
+                  : [Color.lerp(fill, Colors.white, .32)!, fill],
+            ),
+          ),
+          child: ExcludeSemantics(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: fill == null ? 21 : 25, color: foreground),
+                  const SizedBox(width: Space.xs),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: foreground,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -.4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        if (fill != null) return face;
+        return ClipRRect(
+          borderRadius: Radii.rPill,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 9, sigmaY: 9),
+            child: face,
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _Bookmark extends ConsumerWidget {
   const _Bookmark({super.key, required this.card});
   final AnimeCard card;
@@ -354,36 +451,45 @@ class _Bookmark extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final saved = ref.watch(animeStateProvider(card.id)).valueOrNull != null;
+    final tooltip = saved ? 'Statut et favoris' : 'Ajouter à ma liste';
+    Future<void> onPressed() async {
+      if (saved) {
+        final box = context.findRenderObject() as RenderBox;
+        return showContextMenu(
+          context: context,
+          globalPosition: box.localToGlobal(box.size.bottomCenter(Offset.zero)),
+          entries: buildAnimeMenu(context, ref, card: card),
+        );
+      }
+      final result = await ref.read(addToLibraryProvider)(card.id);
+      if (!context.mounted) return;
+      final undo = result.valueOrNull?.undo;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.errorOrNull?.message ?? 'Ajouté à ma liste.'),
+          action: undo == null
+              ? null
+              : SnackBarAction(label: 'Annuler', onPressed: undo),
+        ),
+      );
+    }
+
+    if (AppShell.isPhone(context)) {
+      return _HeroCapsule(
+        label: 'Ma liste',
+        semanticLabel: saved ? 'Ma liste, statut et favoris' : tooltip,
+        icon: saved ? Icons.check_rounded : Icons.bookmark_outline_rounded,
+        onTap: onPressed,
+      );
+    }
     return IconButton.filled(
-      tooltip: saved ? 'Statut et favoris' : 'Ajouter à ma liste',
+      tooltip: tooltip,
       style: IconButton.styleFrom(
         backgroundColor: context.palette.surface.withValues(alpha: .92),
         foregroundColor: context.palette.textHigh,
         minimumSize: const Size.square(50),
       ),
-      onPressed: () async {
-        if (saved) {
-          final box = context.findRenderObject() as RenderBox;
-          return showContextMenu(
-            context: context,
-            globalPosition: box.localToGlobal(
-              box.size.bottomCenter(Offset.zero),
-            ),
-            entries: buildAnimeMenu(context, ref, card: card),
-          );
-        }
-        final result = await ref.read(addToLibraryProvider)(card.id);
-        if (!context.mounted) return;
-        final undo = result.valueOrNull?.undo;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(result.errorOrNull?.message ?? 'Ajouté à ma liste.'),
-            action: undo == null
-                ? null
-                : SnackBarAction(label: 'Annuler', onPressed: undo),
-          ),
-        );
-      },
+      onPressed: onPressed,
       icon: Icon(
         saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded,
       ),
