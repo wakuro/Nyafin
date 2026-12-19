@@ -10,6 +10,7 @@ class HomeRail extends StatelessWidget {
   const HomeRail({
     super.key,
     required this.title,
+    this.titleStyle,
     this.subtitle,
     this.trailing,
     this.inline = false,
@@ -21,6 +22,7 @@ class HomeRail extends StatelessWidget {
   });
 
   final String title;
+  final TextStyle? titleStyle;
   final String? subtitle;
   final Widget? trailing;
   final bool inline;
@@ -75,12 +77,14 @@ class HomeRail extends StatelessWidget {
       header: true,
       child: Text(
         title,
-        style: phone
-            ? text.headlineSmall?.copyWith(
-                letterSpacing: -.65,
-                fontWeight: FontWeight.w700,
-              )
-            : text.headlineSmall,
+        style:
+            titleStyle ??
+            (phone
+                ? text.headlineSmall?.copyWith(
+                    letterSpacing: -.65,
+                    fontWeight: FontWeight.w700,
+                  )
+                : text.headlineSmall),
       ),
     );
     return Column(

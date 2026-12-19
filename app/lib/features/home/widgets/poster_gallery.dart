@@ -287,14 +287,13 @@ class _PosterGalleryState extends State<_PosterGallery>
   }
 }
 
-class _GalleryCaption extends ConsumerWidget {
+class _GalleryCaption extends StatelessWidget {
   const _GalleryCaption({super.key, required this.card, required this.onPlay});
   final AnimeCard card;
   final VoidCallback onPlay;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(animeStateProvider(card.id)).valueOrNull;
+  Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final minutes = card.durationMinutes ?? 0;
     final episodes = card.episodeCount ?? 0;
@@ -311,31 +310,9 @@ class _GalleryCaption extends ConsumerWidget {
         episodes == 1 ? '1 épisode' : '$episodes épisodes',
       if (card.seasonYear != null) '${card.seasonYear}',
     ];
-    final play = FilledButton.icon(
-      style: FilledButton.styleFrom(
-        backgroundColor: context.palette.galleryAccent,
-        minimumSize: const Size(0, 48),
-        visualDensity: VisualDensity.standard,
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
-        textStyle: const TextStyle(
-          fontFamily: 'Inter',
-          fontSize: 15,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-      onPressed: onPlay,
-      icon: const Icon(Icons.play_arrow_rounded, size: 24),
-      label: const Text('Regarder'),
-    );
-    final library = LibraryAction(
-      key: ValueKey(card.id),
-      animeId: card.id,
-      state: state,
-      compact: true,
-    );
     final narrow = MediaQuery.sizeOf(context).width < 360;
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: narrow ? 16 : 30),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Column(
         children: [
           MediaLogo(
@@ -365,21 +342,12 @@ class _GalleryCaption extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 16),
-          LayoutBuilder(
-            builder: (context, constraints) =>
-                constraints.maxWidth <
-                    MediaQuery.textScalerOf(context).scale(258)
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [play, const SizedBox(height: 8), library],
-                  )
-                : Row(
-                    children: [
-                      Expanded(flex: 11, child: play),
-                      const SizedBox(width: 10),
-                      Expanded(flex: 10, child: library),
-                    ],
-                  ),
+          _MobileHeroActions(
+            card: card,
+            onPlay: onPlay,
+            listColor: context.palette.isDark
+                ? Colors.white
+                : context.palette.textHigh,
           ),
         ],
       ),

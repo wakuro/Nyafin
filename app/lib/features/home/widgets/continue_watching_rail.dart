@@ -154,6 +154,7 @@ class _ContinueCardState extends ConsumerState<ContinueCard> {
     final p = context.palette;
     final theme = Theme.of(context);
     final tone = animeTone(p, item.colorHex);
+    final shade = p.isDark ? p.voidBg : Colors.black;
     final remaining = item.remainingSeconds;
     final label = item.label;
     final position = formatDuration(Duration(seconds: item.progressSeconds));
@@ -196,12 +197,8 @@ class _ContinueCardState extends ConsumerState<ContinueCard> {
                                   end: Alignment.bottomCenter,
                                   colors: [
                                     if (!active) Colors.transparent,
-                                    p.voidBg.withValues(
-                                      alpha: active ? .42 : 0,
-                                    ),
-                                    p.voidBg.withValues(
-                                      alpha: active ? .88 : .66,
-                                    ),
+                                    shade.withValues(alpha: active ? .42 : 0),
+                                    shade.withValues(alpha: active ? .88 : .66),
                                   ],
                                 ),
                               ),

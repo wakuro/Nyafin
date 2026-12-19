@@ -1,13 +1,22 @@
+import 'dart:ui' show PointerDeviceKind;
+
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nyafin/core/di/providers.dart';
 import 'package:nyafin/core/router/app_router.dart';
 import 'package:nyafin/core/theme/app_theme.dart';
 import 'package:nyafin/data/jellyfin_catalog.dart';
+import 'package:nyafin/domain/entities/continue_watching.dart';
+import 'package:nyafin/features/catalog/menus/episode_menu.dart';
 import 'package:nyafin/features/catalog/catalog_controller.dart';
 import 'package:nyafin/features/home/home_controller.dart';
+import 'package:nyafin/features/home/widgets/continue_watching_rail.dart';
 import 'package:nyafin/features/home/widgets/hero_carousel.dart';
 import 'package:nyafin/features/home/widgets/home_rail.dart';
+import 'package:nyafin/features/home/widgets/resume_fan.dart';
 import 'package:nyafin/jellyfin.dart';
 import 'package:nyafin/main.dart';
 import 'package:nyafin/session.dart';
@@ -21,6 +30,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _Mixed extends Jellyfin {
   _Mixed() : super(Uri.parse('http://localhost/'), 'device');
+
+  bool moreEpisodes = false;
+  bool withNext = false;
 
   final titles = <Json>[
     {
@@ -85,9 +97,18 @@ class _Mixed extends Jellyfin {
         ],
       };
     }
+    if (path == 'Shows/NextUp' && withNext) {
+      return {
+        'Items': [episode('f', 'Pluie'), episode('c', 'Nuages')],
+      };
+    }
     if (path == 'UserItems/Resume') {
       return {
-        'Items': [episode('e', 'Vent'), episode('a', 'Horizon')],
+        'Items': [
+          episode('e', 'Vent'),
+          episode('a', 'Horizon'),
+          if (moreEpisodes) episode('c', 'Nuages'),
+        ],
       };
     }
     if (path == 'Items' && query['isPlayed'] == true) {
@@ -105,9 +126,16 @@ class _Mixed extends Jellyfin {
 
 void main() {
   void expectEdgeBar(WidgetTester tester, String title) {
-    final rail = find.byWidgetPredicate(
-      (w) => w is HomeRail && w.title == title,
+    expect(
+      find
+          .text(title)
+          .evaluate()
+          .where(
+            (e) => e.findAncestorWidgetOfExactType<HeroCarousel>() == null,
+          ),
+      hasLength(1),
     );
+    final rail = find.byType(ContinueWatchingContextMenu).first;
     final image = find
         .descendant(of: rail, matching: find.byType(SmartImage))
         .first;
@@ -191,6 +219,10 @@ void main() {
         tester.view.physicalSize = screen;
         await tester.pumpAndSettle();
         expect(
+          tester.getSize(find.byType(HeroCarousel)).height,
+          closeTo(screen.height * .74, 1),
+        );
+        expect(
           tester
               .widgetList<SmartImage>(image)
               .where((w) => w.backdrop)
@@ -256,7 +288,358 @@ void main() {
     expect(play.right, lessThan(list.left));
   }
 
+  testWidgets('Accueil mobile : les mêmes capsules que dans les catégories', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final api = _Mixed();
+    addTearDown(api.close);
+    final repo = JellyfinCatalog(api, 'test', () {});
+    final cards = [repo.card(api.titles[0]), repo.card(api.titles[1])];
+    final played = <String>[];
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          continueWatchingProvider.overrideWith(
+            (_) async => [repo.reading(api.episode('a', 'Horizon'))],
+          ),
+          for (final c in cards)
+            animeStateProvider(c.id).overrideWithValue(const AsyncData(null)),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: ListView(
+              children: [
+                HeroCarousel(
+                  items: cards,
+                  interval: null,
+                  onOpen: (_) {},
+                  onPlay: (card) => played.add(card.id),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Reprendre'), findsOneWidget);
+    expectCapsules(tester, 'Reprendre');
+    final list = tester.widget<Text>(find.text('Ma liste'));
+    final background = tester.element(find.text('Ma liste')).palette.canvas;
+    final contrast =
+        (background.computeLuminance() + .05) /
+        (list.style!.color!.computeLuminance() + .05);
+    expect(contrast, greaterThanOrEqualTo(4.5));
+    await tester.tap(find.text('Reprendre'));
+    await tester.drag(
+      find.byWidgetPredicate(
+        (w) =>
+            w is ClayTappable && w.semanticLabel == 'Voir la fiche de Horizon',
+      ),
+      const Offset(-175, 0),
+    );
+    await tester.pumpAndSettle();
+    expectCapsules(tester, 'Regarder');
+    await tester.tap(find.text('Regarder'));
+    expect(played, ['a', 'b']);
+  });
+
+  testWidgets(
+    'Éventail : sélection directe, actualisation et reprise au clavier',
+    (tester) async {
+      final opened = <String>[];
+      const Shelf empty = (cards: {}, states: {}, sections: [], viewing: {});
+      Future<void> show(List<int> ids) async {
+        final items = [
+          for (final id in ids)
+            ContinueWatchingItem(
+              animeId: 'a$id',
+              episodeId: 'e$id',
+              animeTitle: 'Titre $id',
+              seasonNumber: 1,
+              episodeNumber: 3,
+              progressSeconds: 60,
+              updatedAt: DateTime.utc(2026),
+            ),
+        ];
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [shelfProvider.overrideWith((_) async => empty)],
+            child: MaterialApp(
+              theme: AppTheme.dark(),
+              home: Scaffold(
+                body: ResumeFan(
+                  title: 'Reprendre la lecture',
+                  items: items,
+                  cardWidth: 280,
+                  cardHeight: 230,
+                  imageUrl: (_) => null,
+                  cardBuilder: (_, i) => ContinueCard(
+                    item: items[i],
+                    onResume: () => opened.add(items[i].episodeId),
+                    onOpenAnime: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await show([0, 1, 2, 3, 4, 5]);
+      final card = find.byType(ContinueCard);
+      final center = tester.getCenter(card);
+      await tester.tapAt(center + Offset(tester.getSize(card).width * .76, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('Titre 2'), findsOneWidget);
+      await show([2, 4, 5, 0]);
+      expect(find.text('Titre 2'), findsOneWidget);
+      expect(find.text('1 / 4'), findsOneWidget);
+      Focus.of(
+        tester.element(
+          find.descendant(of: card, matching: find.byType(AnimatedScale)).first,
+        ),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 110));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(opened, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(opened, ['e4']);
+    },
+  );
+
   for (final size in [const Size(360, 720), const Size(1360, 926)]) {
+    testWidgets(
+      'Accueil classique : deux rangées indépendantes avant les sorties ($size)',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({'autoRotate': false});
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        final api = _Mixed()..withNext = true;
+        addTearDown(api.close);
+        final session = Session()
+          ..api = api
+          ..busy = false;
+        await tester.pumpWidget(NyafinApp(session: session));
+        await tester.pumpAndSettle();
+        expect(find.byType(ResumeFan), findsNothing);
+        Finder rail(String title) =>
+            find.byWidgetPredicate((w) => w is HomeRail && w.title == title);
+        final resume = rail('Continuer à regarder');
+        final next = rail('À suivre');
+        final latest = rail('Dernières sorties');
+        expect(
+          tester.getRect(resume).bottom,
+          lessThanOrEqualTo(tester.getRect(next).top),
+        );
+        expect(
+          tester.getRect(next).bottom,
+          lessThanOrEqualTo(tester.getRect(latest).top),
+        );
+        for (final row in [resume, next]) {
+          final cards = find.descendant(
+            of: row,
+            matching: find.byType(ContinueCard),
+          );
+          expect(cards, findsNWidgets(2));
+          expect(
+            tester.getTopLeft(cards.first).dy,
+            tester.getTopLeft(cards.last).dy,
+          );
+          if (size.width < 600) {
+            expect(
+              tester.getSize(cards.first).width,
+              closeTo(size.width * .62, .01),
+            );
+          }
+        }
+        final all = find.descendant(
+          of: latest,
+          matching: find.text('Voir tout'),
+        );
+        await Scrollable.ensureVisible(tester.element(all), alignment: .5);
+        await tester.pumpAndSettle();
+        await tester.tap(all);
+        await tester.pumpAndSettle();
+        final posters = find.byType(PosterCard);
+        expect(tester.widget<PosterCard>(posters.first).card.id, 'c');
+        if (size.width < 600) {
+          await tester.drag(
+            find.byType(CustomScrollView).last,
+            const Offset(0, -450),
+          );
+          await tester.pumpAndSettle();
+        }
+        expect(tester.widget<PosterCard>(posters.last).card.id, 'b');
+      },
+    );
+    testWidgets(
+      'Catégories : pile mobile ou éventail PC, gestes et reprise filtrée ($size)',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({'autoRotate': false});
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        final api = _Mixed()..moreEpisodes = true;
+        addTearDown(api.close);
+        final session = Session()
+          ..api = api
+          ..busy = false;
+        await tester.pumpWidget(NyafinApp(session: session));
+        await tester.pumpAndSettle();
+        final menus = find.byType(ContinueWatchingContextMenu);
+        final card = menus.first;
+        String active() =>
+            tester.widget<ContinueWatchingContextMenu>(card).item.episodeId;
+        final phone = size.width < 600;
+        Future<void> swipe(double dx) async {
+          await tester.drag(
+            card,
+            Offset(dx, 0),
+            kind: phone ? PointerDeviceKind.touch : PointerDeviceKind.mouse,
+          );
+          await tester.pumpAndSettle();
+        }
+
+        AppShell.navigate(
+          tester.element(find.byType(AppShell)),
+          '/home/category/anime',
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('1 / 2'), findsOneWidget);
+        await Scrollable.ensureVisible(tester.element(card), alignment: .5);
+        await tester.pumpAndSettle();
+        final feature = find.byWidgetPredicate(
+          (w) =>
+              w is ClayTappable && w.semanticLabel == 'Voir la fiche de Soleil',
+        );
+        final frame = tester.getRect(feature);
+        final film = find.descendant(
+          of: feature,
+          matching: find.text('Film · Aventure'),
+        );
+        if (phone) {
+          expect(film, findsOneWidget);
+          final image = tester.getRect(
+            find.descendant(of: feature, matching: find.byType(SmartImage)),
+          );
+          final year = tester.getRect(
+            find.descendant(of: feature, matching: find.text('2024')),
+          );
+          expect(image.contains(year.center), isTrue);
+          expect(year.left, greaterThan(image.center.dx));
+          expect(year.top, greaterThan(image.center.dy));
+          expect(tester.getTopLeft(film).dy, greaterThan(image.bottom));
+        } else {
+          expect(film, findsNothing);
+        }
+        expect(tester.getRect(card).right, lessThan(frame.left));
+        expect(
+          frame.contains(Offset(frame.center.dx, tester.getCenter(card).dy)),
+          isTrue,
+        );
+        expect(active(), 'a3');
+        await tester.pump(const Duration(minutes: 2));
+        await swipe(-27);
+        expect(active(), 'a3');
+        await swipe(124);
+        expect(active(), 'c3');
+        expect(tester.getRect(feature), frame);
+        await tester.tap(find.byTooltip('Épisode suivant'));
+        await tester.pumpAndSettle();
+        expect(active(), 'a3');
+        FocusNode focus() => Focus.of(
+          tester.element(
+            find
+                .descendant(of: card, matching: find.byType(AnimatedScale))
+                .first,
+          ),
+        );
+        focus().requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        expect(active(), 'c3');
+        expect(
+          focus().hasFocus,
+          isTrue,
+          reason: 'La nouvelle carte doit garder le focus clavier',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await tester.pumpAndSettle();
+        expect(active(), 'a3');
+        if (phone) {
+          expect(tester.getSize(card).aspectRatio, closeTo(16 / 9, .001));
+          final before = tester.getCenter(card).dy;
+          await tester.drag(card, const Offset(0, 85));
+          await tester.pumpAndSettle();
+          expect(tester.getCenter(card).dy, greaterThan(before));
+          expect(active(), 'a3');
+        }
+        // Même à deux reprises, la voisine ne doit pas sauter d'un côté à
+        // l'autre au premier pixel d'un geste interrompu.
+        final images = find.descendant(
+          of: find.byType(ResumeFan),
+          matching: find.byType(SmartImage),
+        );
+        expect(images, findsNWidgets(2));
+        final rear = images.first;
+        final x = tester.getCenter(rear).dx;
+        if (phone) {
+          expect(x, closeTo(tester.getCenter(card).dx, .01));
+          expect(
+            tester.getTopLeft(rear).dy,
+            lessThan(tester.getTopLeft(card).dy),
+          );
+          expect(
+            find.descendant(
+              of: find.byType(ResumeFan),
+              matching: find.text('Horizon'),
+            ),
+            findsOneWidget,
+          );
+        }
+        final finger = await tester.startGesture(tester.getCenter(card));
+        await finger.moveBy(const Offset(20, 0));
+        await finger.moveBy(const Offset(4, 0));
+        await tester.pump();
+        expect(tester.getCenter(rear).dx, closeTo(x, 10));
+        await finger.moveBy(const Offset(105, 0));
+        await tester.pump();
+        await finger.cancel();
+        await tester.pumpAndSettle();
+        expect(active(), 'a3');
+        await swipe(-120);
+        expect(active(), 'c3');
+        expectEdgeBar(tester, phone ? 'Reprendre' : 'Reprendre la lecture');
+        if (phone) {
+          await tester.longPress(card);
+        } else {
+          await tester.tap(card, buttons: kSecondaryMouseButton);
+        }
+        await tester.pumpAndSettle();
+        expect(find.text('Lire depuis le début'), findsOneWidget);
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        expect(active(), 'c3');
+        await swipe(-120);
+        expect(active(), 'a3');
+        await tester.tap(find.byTooltip('Voir tout · Reprendre la lecture'));
+        await tester.pumpAndSettle();
+        expect(menus, findsNWidgets(2));
+        expect(find.text('Vent'), findsNothing);
+      },
+    );
     testWidgets(
       'Sans reprise, la nouveauté et le premier visuel sont distincts ($size)',
       (tester) async {
@@ -325,7 +708,7 @@ void main() {
         expect(tester.widget<PosterCard>(find.byType(PosterCard)).card.id, 'a');
       },
     );
-    testWidgets('Sélection B : en-tête lisible et grille compacte ($size)', (
+    testWidgets('Autres titres : affiches défilantes ou grille PC ($size)', (
       tester,
     ) async {
       SharedPreferences.setMockInitialValues({});
@@ -363,23 +746,62 @@ void main() {
         final decoration =
             tester.widget<DecoratedBox>(header).decoration as BoxDecoration;
         expect(decoration.gradient?.colors.map((c) => c.a), everyElement(1));
-      } else {
-        final cards = tester
-            .widgetList<ClayTappable>(
-              find.byWidgetPredicate(
-                (w) =>
-                    w is ClayTappable &&
-                    w.semanticLabel?.startsWith('Voir la fiche de ') == true,
-              ),
-            )
-            .skip(1);
-        final rects = cards
-            .map((w) => tester.getRect(find.byWidget(w)))
-            .toList();
-        expect(rects, hasLength(6));
-        expect(rects.map((r) => r.width.round()).toSet(), hasLength(1));
-        expect(rects.where((r) => r.top == rects.first.top), hasLength(3));
+        expect(find.text('Série · Aventure'), findsOneWidget);
+        final rail = find.byWidgetPredicate(
+          (w) => w is HomeRail && w.title == 'Autres titres',
+        );
+        expect(tester.widget<HomeRail>(rail).itemCount, 6);
+        final posters = find.descendant(
+          of: rail,
+          matching: find.byType(PosterCard),
+        );
+        final first = posters.first;
+        expect(tester.widget<PosterCard>(first).card.id, 'b');
+        final image = tester.getRect(
+          find.descendant(of: first, matching: find.byType(SmartImage)),
+        );
+        expect(image.size.aspectRatio, closeTo(2 / 3, .001));
+        expect(
+          tester
+              .getTopLeft(
+                find.descendant(of: first, matching: find.text('Soleil')),
+              )
+              .dy,
+          greaterThan(image.bottom),
+        );
+        expect(tester.getRect(posters.at(2)).right, lessThan(size.width));
+        expect(tester.getRect(posters.at(3)).left, lessThan(size.width));
+        expect(tester.getRect(posters.at(3)).right, greaterThan(size.width));
+        await tester.ensureVisible(first);
+        await tester.pumpAndSettle();
+        await tester.drag(posters.at(2), const Offset(-320, 0));
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(posters.last).right,
+          lessThanOrEqualTo(size.width),
+        );
+        await tester.tap(
+          find.descendant(of: rail, matching: find.text('Voir tout')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Animés'), findsOneWidget);
+        expect(rail, findsNothing);
+        return;
       }
+      final cards = tester
+          .widgetList<ClayTappable>(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is ClayTappable &&
+                  w.semanticLabel?.startsWith('Voir la fiche de ') == true,
+            ),
+          )
+          .skip(1);
+      final rects = cards.map((w) => tester.getRect(find.byWidget(w))).toList();
+      expect(rects, hasLength(6));
+      expect(rects.map((r) => r.width.round()).toSet(), hasLength(1));
+      expect(rects.where((r) => r.top == rects.first.top), hasLength(3));
+      expect(find.text('Série · Aventure'), findsNothing);
     });
     testWidgets('Plein cadre, navigation et recommandations filtrées ($size)', (
       tester,
@@ -401,12 +823,13 @@ void main() {
       expect(find.text('Collection'), findsOneWidget);
       if (phone) {
         expect(find.text('Animés'), findsNothing);
-        final rail = tester.widget<HomeRail>(
-          find.byWidgetPredicate(
-            (w) => w is HomeRail && w.title == 'Continuer à regarder',
-          ),
-        );
-        expect(rail.itemWidth, closeTo(size.width * .62, .01));
+        final image = find
+            .descendant(
+              of: find.byType(ContinueWatchingContextMenu).first,
+              matching: find.byType(SmartImage),
+            )
+            .first;
+        expect(tester.getSize(image).width, closeTo(size.width * .62, .01));
         expect(find.text('Bibliothèque'), findsOneWidget);
         expect(find.text('Profil'), findsOneWidget);
       } else {
@@ -438,18 +861,14 @@ void main() {
       }
       if (phone) {
         expectCapsules(tester, 'Reprendre');
-        final rail = tester.widget<HomeRail>(
-          find.byWidgetPredicate(
-            (w) => w is HomeRail && w.title == 'Reprendre la lecture',
-          ),
-        );
-        expect(rail.itemWidth, 168);
-        expect(rail.itemHeight, closeTo(168 * 9 / 16, .01));
+        final single = find.byType(ContinueWatchingContextMenu);
+        expect(tester.getSize(single).aspectRatio, closeTo(16 / 9, .001));
+        expect(tester.getRect(single).right, lessThan(size.width / 2));
+        expect(find.byType(ResumeFan), findsNothing);
       } else {
         expect(find.text('Reprendre · Ép. 3'), findsOneWidget);
       }
-      expect(find.text('Reprendre la lecture'), findsOneWidget);
-      expectEdgeBar(tester, 'Reprendre la lecture');
+      expectEdgeBar(tester, phone ? 'Reprendre' : 'Reprendre la lecture');
       expect(find.text('Vent'), findsNothing);
       final hero = find.byType(HeroCarousel);
       expect(
@@ -471,7 +890,10 @@ void main() {
       // La rangée suivante est sous le premier écran en grand format.
       await tester.drag(hero, const Offset(0, -320));
       await tester.pumpAndSettle();
-      expect(find.text('Dernières sorties'), findsOneWidget);
+      expect(
+        find.text(phone ? 'Dernière sortie' : 'Dernières sorties'),
+        findsOneWidget,
+      );
       expect(find.text('Autres titres'), findsOneWidget);
       expect(find.textContaining('Parce que vous avez vu'), findsNothing);
       expect(

@@ -12,6 +12,7 @@ import '../../domain/series.dart';
 import '../../domain/entities/continue_watching.dart';
 import '../../domain/repositories/catalog_repository.dart';
 import '../../shared/widgets/app_shell.dart';
+import '../../shared/widgets/clay/clay_progress.dart' show formatDuration;
 import '../../shared/widgets/clay/clay_tappable.dart';
 import '../../shared/widgets/media/smart_image.dart';
 import '../../shared/widgets/nyanim_loading.dart';
@@ -25,6 +26,7 @@ import '../catalog/menus/episode_menu.dart';
 import '../search/search_overlay.dart';
 import 'widgets/hero_carousel.dart';
 import 'widgets/home_rail.dart';
+import 'widgets/resume_fan.dart';
 import 'widgets/ranked_poster.dart';
 
 part 'category_screen.dart';
@@ -216,6 +218,9 @@ class _SectionRail extends ConsumerWidget {
   final HomeSection section;
   final bool immersive;
 
+  static double categoryPosterWidth(double screenWidth) =>
+      ((screenWidth - 100) / 3).clamp(96.0, 144.0);
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // Les notes du catalogue Jellyfin déterminent le classement.
@@ -223,10 +228,7 @@ class _SectionRail extends ConsumerWidget {
     final phone = AppShell.isPhone(context);
     final width = immersive
         ? phone
-              ? ((MediaQuery.sizeOf(context).width - 100) / 3).clamp(
-                  96.0,
-                  144.0,
-                )
+              ? categoryPosterWidth(MediaQuery.sizeOf(context).width)
               : 144.0
         : phone && !ranked
         ? ((MediaQuery.sizeOf(context).width - 48) / 3).clamp(100.0, 148.0)

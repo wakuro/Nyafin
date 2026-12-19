@@ -24,10 +24,9 @@ class _CategoryPage extends ConsumerWidget {
       categoryFeedProvider((category: category, phone: phone)),
     );
     final split =
-        !phone &&
-        MediaQuery.sizeOf(context).width >= 1000 &&
-        watching.length == 1 &&
+        watching.isNotEmpty &&
         feed.selection.isNotEmpty &&
+        (phone || MediaQuery.sizeOf(context).width >= 1000) &&
         MediaQuery.textScalerOf(context).scale(16) <= 21;
     final all = HomeSection(
       key: '${category.name}_all',
@@ -208,66 +207,104 @@ class _ResumeRow extends ConsumerWidget {
     final phone = AppShell.isPhone(context);
     final width = MediaQuery.sizeOf(context).width;
     final cell = phone
-        ? ((width - 52) / 2).clamp(168.0, 248.0)
+        ? inline
+              ? (width - 52) / 2
+              : ((width - 52) / 2).clamp(168.0, 248.0)
         : ((width - 2 * Space.gutter - 48) / 4).clamp(220.0, 360.0);
     final section = HomeSection(
       key: '${category.name}_resume',
       title: 'Reprendre la lecture',
     );
     final cards = ref.watch(visibleShelfProvider).valueOrNull?.cards;
-    return HomeRail(
-      title: section.title,
-      trailing: _SeeAll(section: section, compact: true),
-      inline: inline,
-      itemCount: items.length.clamp(0, discoveryLimit),
-      itemWidth: cell,
-      itemHeight: math.max(
-        cell / MediaRatio.thumbnail,
-        MediaQuery.textScalerOf(context).scale(52) + 32,
-      ),
-      itemBuilder: (context, index) {
-        final item = items[index];
-        final card = cards?[item.animeId];
-        final label = item.isMovie
-            ? 'Film'
-            : 'S${item.seasonNumber} É${item.episodeNumber}';
-        return ContinueWatchingContextMenu(
-          item: item,
-          onMarkWatched: () => ref.read(markEpisodeWatchedProvider)(item),
-          child: ClayTappable(
-            hoverLift: 0,
-            semanticLabel: 'Reprendre ${item.animeTitle}, $label',
-            onTap: () => context.push(
-              '/player/${item.episodeId}?animeId=${item.animeId}',
+    String? imageUrl(int index) {
+      final item = items[index];
+      final banner = cards?[item.animeId]?.bannerImageUrl;
+      return item.isMovie
+          ? banner ?? item.wideImageUrl
+          : item.wideImageUrl ?? banner;
+    }
+
+    String labelFor(ContinueWatchingItem item) =>
+        item.isMovie ? 'Film' : 'S${item.seasonNumber} É${item.episodeNumber}';
+
+    Widget caption(BuildContext context, int index) {
+      final item = items[index];
+      return ClayTappable(
+        semanticLabel: 'Ouvrir ${item.animeTitle}',
+        hoverLift: 0,
+        onTap: () => context.push(
+          '/catalog/${item.animeId}',
+          extra: cards?[item.animeId] ?? item.toCard(),
+        ),
+        builder: (_, _, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              item.animeTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
             ),
-            builder: (_, hovered, pressed) => ClipRRect(
-              borderRadius: Radii.rSm,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  SmartImage(
-                    url: item.isMovie
-                        ? card?.bannerImageUrl ?? item.wideImageUrl
-                        : item.wideImageUrl ?? card?.bannerImageUrl,
-                  ),
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.transparent, Colors.black87],
-                        stops: [.2, 1],
-                      ),
+            Text(
+              labelFor(item),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: context.palette.textMid, fontSize: 11),
+            ),
+          ],
+        ),
+      );
+    }
+
+    Widget tile(BuildContext context, int index) {
+      final item = items[index];
+      final label = labelFor(item);
+      return ContinueWatchingContextMenu(
+        item: item,
+        onMarkWatched: () => ref.read(markEpisodeWatchedProvider)(item),
+        child: ClayTappable(
+          hoverLift: 0,
+          semanticLabel: 'Reprendre ${item.animeTitle}, $label',
+          onTap: () =>
+              context.push('/player/${item.episodeId}?animeId=${item.animeId}'),
+          builder: (_, hovered, pressed) => ClipRRect(
+            borderRadius: Radii.rSm,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                SmartImage(url: imageUrl(index)),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Colors.black87],
+                      stops: [.2, 1],
                     ),
                   ),
-                  if (hovered || pressed)
-                    const Center(
-                      child: Icon(
-                        Icons.play_arrow_rounded,
+                ),
+                if (hovered || pressed)
+                  const Center(
+                    child: Icon(
+                      Icons.play_arrow_rounded,
+                      color: Colors.white,
+                      size: 36,
+                    ),
+                  ),
+                if (phone)
+                  Positioned(
+                    left: 8,
+                    bottom: 8,
+                    child: Text(
+                      formatDuration(Duration(seconds: item.progressSeconds)),
+                      style: const TextStyle(
                         color: Colors.white,
-                        size: 36,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
+                  )
+                else
                   Positioned(
                     left: 12,
                     right: 12,
@@ -281,7 +318,7 @@ class _ResumeRow extends ConsumerWidget {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: Colors.white,
-                            fontSize: phone ? 15 : 18,
+                            fontSize: 18,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -289,21 +326,75 @@ class _ResumeRow extends ConsumerWidget {
                           label,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Colors.white70,
-                            fontSize: phone ? 13 : 15,
-                          ),
+                          style: TextStyle(color: Colors.white70, fontSize: 15),
                         ),
                       ],
                     ),
                   ),
-                  ResumeEdgeBar(progress: item.progress),
-                ],
-              ),
+                ResumeEdgeBar(progress: item.progress),
+              ],
             ),
           ),
-        );
-      },
+        ),
+      );
+    }
+
+    final height = phone
+        ? cell / MediaRatio.thumbnail
+        : math.max(
+            cell / MediaRatio.thumbnail,
+            MediaQuery.textScalerOf(context).scale(52) + 32,
+          );
+    final trailing = _SeeAll(section: section, compact: true);
+    final title = phone && inline ? 'Reprendre' : section.title;
+    if (items.length > 1) {
+      return ResumeFan(
+        title: title,
+        items: items,
+        trailing: trailing,
+        inline: inline,
+        cardWidth: cell,
+        cardHeight: height,
+        imageUrl: imageUrl,
+        cardBuilder: tile,
+        captionBuilder: phone ? caption : null,
+      );
+    }
+    if (phone) {
+      return Padding(
+        padding: EdgeInsets.symmetric(horizontal: inline ? 0 : 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                trailing,
+              ],
+            ),
+            SizedBox(width: cell, height: height, child: tile(context, 0)),
+            const SizedBox(height: 6),
+            caption(context, 0),
+          ],
+        ),
+      );
+    }
+    return HomeRail(
+      title: section.title,
+      trailing: trailing,
+      inline: inline,
+      itemCount: items.length,
+      itemWidth: cell,
+      itemHeight: height,
+      itemBuilder: tile,
     );
   }
 }

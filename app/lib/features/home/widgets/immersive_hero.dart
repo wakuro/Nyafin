@@ -28,7 +28,7 @@ class _ImmersiveHero extends ConsumerWidget {
         : Space.gutter;
     final height = phone
         ? math.max(360.0, size.height * .79)
-        : (size.height * .6).clamp(460.0, 800.0);
+        : math.max(460.0, size.height * .74);
     final accent = p.isDark ? p.galleryAccent : p.accentGlow;
     final backdrop = card.backdropImageUrl;
     final artwork = AnimatedSwitcher(
@@ -44,16 +44,6 @@ class _ImmersiveHero extends ConsumerWidget {
               alignment: phone ? Alignment.center : const Alignment(0, -.45),
             ),
     );
-    final resume = ref
-        .watch(continueWatchingProvider)
-        .valueOrNull
-        ?.where((e) => e.animeId == card.id)
-        .firstOrNull;
-    final label = resume == null
-        ? 'Regarder'
-        : card.isMovie
-        ? 'Reprendre'
-        : 'Reprendre · Ép. ${resume.episodeNumber}';
     final multiple = items.length > 1;
     final meta = _meta(phone);
     final metadata = Text(
@@ -96,26 +86,7 @@ class _ImmersiveHero extends ConsumerWidget {
         ],
         SizedBox(height: phone ? 22 : 30),
         if (phone)
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: Row(
-              children: [
-                Expanded(
-                  child: _HeroCapsule(
-                    label: resume == null ? 'Regarder' : 'Reprendre',
-                    semanticLabel: label,
-                    icon: Icons.play_arrow_rounded,
-                    accent: accent,
-                    onTap: onPlay,
-                  ),
-                ),
-                const SizedBox(width: Space.sm),
-                Expanded(
-                  child: _Bookmark(key: ValueKey(card.id), card: card),
-                ),
-              ],
-            ),
-          )
+          _MobileHeroActions(card: card, onPlay: onPlay)
         else
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -136,7 +107,7 @@ class _ImmersiveHero extends ConsumerWidget {
                   ),
                 ),
                 icon: const Icon(Icons.play_arrow_rounded),
-                label: Text(label),
+                label: Text(_playLabels(ref, card).full),
               ),
               _Bookmark(key: ValueKey(card.id), card: card),
             ],
@@ -443,10 +414,70 @@ class _GrandAngle extends StatelessWidget {
   }
 }
 
+({String short, String full}) _playLabels(WidgetRef ref, AnimeCard card) {
+  final resume = ref
+      .watch(continueWatchingProvider)
+      .valueOrNull
+      ?.where((e) => e.animeId == card.id)
+      .firstOrNull;
+  final action = resume == null ? 'Regarder' : 'Reprendre';
+  return (
+    short: action,
+    full: resume != null && !card.isMovie
+        ? '$action · Ép. ${resume.episodeNumber}'
+        : action,
+  );
+}
+
+/// Les deux capsules B sont communes à la galerie et au plein cadre.
+class _MobileHeroActions extends ConsumerWidget {
+  const _MobileHeroActions({
+    required this.card,
+    required this.onPlay,
+    this.listColor = Colors.white,
+  });
+
+  final AnimeCard card;
+  final VoidCallback onPlay;
+  final Color listColor;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.palette;
+    final label = _playLabels(ref, card);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 480),
+      child: Row(
+        children: [
+          Expanded(
+            child: _HeroCapsule(
+              label: label.short,
+              semanticLabel: label.full,
+              foreground: p.onAccent,
+              icon: Icons.play_arrow_rounded,
+              accent: p.isDark ? p.galleryAccent : p.accentGlow,
+              onTap: onPlay,
+            ),
+          ),
+          const SizedBox(width: Space.sm),
+          Expanded(
+            child: _Bookmark(
+              key: ValueKey(card.id),
+              card: card,
+              capsuleColor: listColor,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _HeroCapsule extends StatelessWidget {
   const _HeroCapsule({
     required this.label,
     required this.semanticLabel,
+    required this.foreground,
     required this.icon,
     required this.onTap,
     this.accent,
@@ -454,6 +485,7 @@ class _HeroCapsule extends StatelessWidget {
 
   final String label;
   final String semanticLabel;
+  final Color foreground;
   final IconData icon;
   final VoidCallback onTap;
   final Color? accent;
@@ -461,7 +493,6 @@ class _HeroCapsule extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fill = accent;
-    final foreground = fill == null ? Colors.white : context.palette.onAccent;
     final height = (MediaQuery.sizeOf(context).width * .14).clamp(50.0, 60.0);
     return ClayTappable(
       semanticLabel: semanticLabel,
@@ -474,7 +505,11 @@ class _HeroCapsule extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: Radii.rPill,
             border: Border.all(
-              color: hovered ? Colors.white : const Color(0x8cffffff),
+              color: fill == null
+                  ? foreground.withValues(alpha: hovered ? 1 : .55)
+                  : hovered
+                  ? Colors.white
+                  : const Color(0x8cffffff),
             ),
             gradient: LinearGradient(
               begin: const Alignment(-.25, -1),
@@ -520,8 +555,9 @@ class _HeroCapsule extends StatelessWidget {
 }
 
 class _Bookmark extends ConsumerWidget {
-  const _Bookmark({super.key, required this.card});
+  const _Bookmark({super.key, required this.card, this.capsuleColor});
   final AnimeCard card;
+  final Color? capsuleColor;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -549,8 +585,9 @@ class _Bookmark extends ConsumerWidget {
       );
     }
 
-    if (AppShell.isPhone(context)) {
+    if (capsuleColor case final color?) {
       return _HeroCapsule(
+        foreground: color,
         label: 'Ma liste',
         semanticLabel: saved ? 'Ma liste, statut et favoris' : tooltip,
         icon: saved ? Icons.check_rounded : Icons.bookmark_outline_rounded,
